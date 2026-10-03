@@ -1,6 +1,7 @@
 import { MobileNavButton } from "@frontend/components/nav/MobileNavButton";
 import { Button, Group, Loader, Modal, Stack, Text, Title } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -10,6 +11,7 @@ import {
 	preloadCreateNarratorModal,
 } from "../../components/narrator/CreateNarratorLazyModal";
 import type { CreateNarratorResult } from "../../components/narrator/CreateNarratorModal";
+import { NarratorForkModal } from "../../components/narrator/list/NarratorForkModal";
 import {
 	NarratorListCard,
 	type NarratorListItem,
@@ -35,7 +37,11 @@ import {
 	validateNarratorListSearch,
 } from "../../components/narrator/list/narrator-list-utils";
 import { useModelRuntimeSettings } from "../../hooks/useModels";
-import { useArchiveNarrator, useNarratorsPaginated } from "../../hooks/useNarrator";
+import {
+	useArchiveNarrator,
+	useForkNarrator,
+	useNarratorsPaginated,
+} from "../../hooks/useNarrator";
 import { useNarratorsListWS } from "../../hooks/useNarratorWS";
 import { addRecentTab } from "../../hooks/useRecentTabs";
 import { useSetupWizardGuard } from "../../hooks/useSetupWizardGuard";
@@ -107,6 +113,8 @@ function NarratorsPage() {
 	// 哪个主会话的顺便提问子会话是展开的。放在页面上而不是卡片里，重新取数后不丢。
 	const [expandedAskInPassing, setExpandedAskInPassing] = useState<Set<string>>(() => new Set());
 	const [navigatingId, setNavigatingId] = useState<string | null>(null);
+	const [forkTarget, setForkTarget] = useState<NarratorListItem | null>(null);
+	const forkNarrator = useForkNarrator();
 	const qc = useQueryClient();
 	const requireSetup = useSetupWizardGuard();
 
@@ -321,6 +329,7 @@ function NarratorsPage() {
 							}
 							onToggleAskInPassing={toggleAskInPassing}
 							onOpenAskInPassing={handleNarratorClick}
+							onFork={setForkTarget}
 						/>
 					))}
 					{!localQuery.trim() && <div ref={sentinelRef} style={{ height: 1 }} />}
@@ -391,6 +400,41 @@ function NarratorsPage() {
 						</Button>
 					</Group>
 				</Stack>
+			</Modal>
+
+			<Modal
+				opened={!!forkTarget}
+				onClose={() => {
+					if (!forkNarrator.isPending) setForkTarget(null);
+				}}
+				title={t("fork")}
+				centered
+			>
+				<NarratorForkModal
+					narratorId={forkTarget?.id ?? null}
+					narratorTitle={forkTarget?.title ?? null}
+					loading={forkNarrator.isPending}
+					onClose={() => setForkTarget(null)}
+					onConfirm={(narratorId, title) => {
+						forkNarrator.mutate(
+							{ narratorId, title },
+							{
+								onSuccess: () => {
+									setForkTarget(null);
+									notifications.show({ color: "green", message: t("forkSuccess") });
+								},
+								onError: (error) => {
+									notifications.show({
+										color: "red",
+										message: t("forkFailed", {
+											message: error instanceof Error ? error.message : String(error),
+										}),
+									});
+								},
+							},
+						);
+					}}
+				/>
 			</Modal>
 		</Stack>
 	);

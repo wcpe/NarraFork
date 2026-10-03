@@ -3,6 +3,7 @@ import {
 	IconArchive,
 	IconArchiveOff,
 	IconBox,
+	IconGitFork,
 	IconMessageQuestion,
 	IconRobot,
 	IconServer,
@@ -101,6 +102,7 @@ interface ActiveNarratorListCardProps extends BaseNarratorListCardProps {
 	dimmed?: boolean;
 	onOpen: (narratorId: string) => void;
 	onArchive: (narratorId: string) => void;
+	onFork?: (narrator: NarratorListItem) => void;
 }
 
 interface ArchivedNarratorListCardProps extends BaseNarratorListCardProps {
@@ -476,6 +478,7 @@ function ActiveNarratorCard({
 	onArchive,
 	askInPassingExpanded,
 	onToggleAskInPassing,
+	onFork,
 }: ActiveNarratorListCardProps) {
 	const { t } = useTranslation("narrators");
 
@@ -521,6 +524,24 @@ function ActiveNarratorCard({
 							expanded={!!askInPassingExpanded}
 							onToggle={onToggleAskInPassing}
 						/>
+						{onFork && (
+							<Tooltip label={t("fork")}>
+								<ActionIcon
+									size="sm"
+									color="grape"
+									variant="subtle"
+									onPointerDown={(e: PointerEvent) => {
+										e.stopPropagation();
+									}}
+									onClick={(e: MouseEvent) => {
+										e.stopPropagation();
+										onFork(narrator);
+									}}
+								>
+									<IconGitFork size={16} />
+								</ActionIcon>
+							</Tooltip>
+						)}
 						<Tooltip label={t("archive")}>
 							<ActionIcon
 								size="sm"
@@ -563,6 +584,25 @@ function ActiveNarratorCard({
 						expanded={!!askInPassingExpanded}
 						onToggle={onToggleAskInPassing}
 					/>
+					{onFork && (
+						<Tooltip label={t("fork")}>
+							<ActionIcon
+								size="sm"
+								color="grape"
+								variant="subtle"
+								style={{ flexShrink: 0 }}
+								onPointerDown={(e: PointerEvent) => {
+									e.stopPropagation();
+								}}
+								onClick={(e: MouseEvent) => {
+									e.stopPropagation();
+									onFork(narrator);
+								}}
+							>
+								<IconGitFork size={16} />
+							</ActionIcon>
+						</Tooltip>
+					)}
 					<Tooltip label={t("archive")}>
 						<ActionIcon
 							size="sm"
