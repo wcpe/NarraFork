@@ -29,6 +29,7 @@ import { narraforkAdminTool } from "./narrafork-admin";
 import { notificationTool } from "./notification";
 import { askTool, outlineEditTool, outlineReadTool, outlineSearchTool } from "./outline";
 import { packActivateTool, packDeactivateTool, packListTool } from "./pack";
+import { peerPeekTool } from "./peer-peek";
 import { extractPipelineTool, startPipelineTool } from "./pipeline";
 import { enterPlanModeTool, exitPlanModeTool } from "./plan-mode";
 import { pluginInstallTool } from "./plugin-install";
@@ -140,6 +141,7 @@ const coreProvider: ToolProvider = {
 			stopTool,
 			watchTool,
 			contextAskTool,
+			peerPeekTool,
 			sendTool,
 			teamStatusTool,
 			teamTool,

@@ -1,7 +1,7 @@
 import { NotFoundError } from "@server/lib/errors";
 import { eventBus } from "@server/lib/event-bus";
 import { logger } from "@server/lib/logger";
-import { getSubagentType, parseSubstatus } from "@server/lib/narrator-utils";
+import { getSubagentType, isSubagentVariant, parseSubstatus } from "@server/lib/narrator-utils";
 import type { Locale } from "@server/lib/prompt-i18n";
 import {
 	controllerOf,
@@ -26,12 +26,14 @@ import { getExecutionOwner, getRunHold } from "./agent-runtime/ownership";
 import { getRuntimePublicationService, type PublicationRun } from "./agent-runtime/publication";
 import { controlRun, wakeHeldRun } from "./agent-runtime/run";
 import { backgroundTaskService } from "./background-task-service";
+import type { NarratorPrincipal } from "./narrator-acl";
 import {
 	assertArchivedCommunicationTargetVisible,
 	assertCommunicationSendAuthorized,
 	listCommunicationTargets,
 } from "./narrator-communication";
 import { authorizeAgentControl } from "./narrator-control";
+import { assertPeerDeliverable, resolvePeerNarrator, resolvePeerPrincipal } from "./narrator-peer";
 import { narratorService } from "./narrator-service";
 import { getSubagentFinalText } from "./narrator-session";
 import { formatRecentSubagentActivity, getRecentSubagentToolActivity } from "./subagent-activity";
@@ -292,15 +294,25 @@ interface CommunicationScope {
 	ownChildrenOnly?: boolean;
 	/** This call resolves in one team, not every team the caller can reach. */
 	teamId?: string;
+	/** 跨团队寻址用的读取身份；调用路径没有用户身份时为 null（Await/TeamStatus/ContextAsk）。 */
+	principal: NarratorPrincipal | null;
 }
 
 async function getCommunicationScope(
 	callerNarratorId: string,
+	principal?: NarratorPrincipal | null,
 	signal?: AbortSignal,
 ): Promise<CommunicationScope> {
 	const caller = await narratorService.getById(callerNarratorId, undefined, { signal });
 	const teamParentId = teamRootOf(caller);
-	return { caller, teamParentId, callerIsSubagent: teamParentId !== caller.id };
+	// `principal` 是本发行版 peer 通信需要的调用者身份；上游的 teamRootOf
+	// 已经是团队根的权威来源，不再自己按 variant 推。
+	return {
+		caller,
+		teamParentId,
+		callerIsSubagent: teamParentId !== caller.id,
+		principal: principal ?? null,
+	};
 }
 
 /** Teams a selector is resolved in: the caller's own team, then the one it leads. */
@@ -317,13 +329,31 @@ function isOwnChild(target: Narrator, scope: CommunicationScope): boolean {
 	return target.id !== scope.caller.id && controllerOf(target)?.narratorId === scope.caller.id;
 }
 
-function assertTargetAllowed(target: Narrator, scope: CommunicationScope) {
+/**
+ * Whether this row can receive a message from the calling scope.
+ *
+ * Two destinations are legal. A subagent must sit in the caller's own team —
+ * unchanged. A primary may address another primary the session can read, which
+ * is what `narrator-peer` resolves; `scope.principal` being null means the
+ * caller had no user identity and so no peer lookup was possible.
+ */
+function assertTargetAllowed(
+	target: Narrator,
+	scope: Awaited<ReturnType<typeof getCommunicationScope>>,
+) {
 	// These messages reach the model, so they name the target the same readable
 	// way every other Send/Await outlet does.
 	const root = teamRootOf(target);
 	const label = agentLabelFromNarrator(target, root);
 	if (root === target.id) {
-		throw new Error(`${label} is not a subagent`);
+		// 跨团队投递只允许 primary↔primary，且行已经过 ACL 门禁的 peer 解析
+		// （见 `resolvePeerTarget`）。上游用 teamRootOf 判定"是不是团队根"，
+		// 比按 variant 推断更准（运行时注册可能改变归属）。
+		if (scope.callerIsSubagent || target.variant !== "primary" || !scope.principal) {
+			throw new Error(`${label} is not a subagent`);
+		}
+		assertPeerDeliverable(target);
+		return;
 	}
 	if (!reachableTeamIds(scope).includes(root)) {
 		throw new Error(
@@ -337,8 +367,48 @@ function assertTargetAllowed(target: Narrator, scope: CommunicationScope) {
 	}
 }
 
-async function resolveAliasCandidate(selector: string, scope: CommunicationScope) {
-	for (const ownerId of [...new Set([scope.caller.id, ...reachableTeamIds(scope)])]) {
+/**
+ * Resolve a selector that named a primary narrator.
+ *
+ * Re-runs the selector through `narrator-peer` rather than trusting the row
+ * already in hand: `narratorService.getById` answers "does this id exist"
+ * without an ACL argument, so a row fetched that way says nothing about
+ * whether this session may read it. The peer resolver pushes the visibility
+ * predicate into SQL and additionally proves the caller is not addressing
+ * itself.
+ */
+async function resolvePeerTarget(
+	selector: string,
+	scope: Awaited<ReturnType<typeof getCommunicationScope>>,
+): Promise<Narrator> {
+	if (!scope.principal) {
+		throw new Error("Narrator-to-narrator messaging requires a user session");
+	}
+	if (scope.callerIsSubagent) {
+		throw new Error("Subagents cannot message other narrators");
+	}
+	const peer = await resolvePeerNarrator({
+		selector,
+		principal: scope.principal,
+		excludeNarratorId: scope.caller.id,
+	});
+	// Re-read the full row: the peer projection carries only what discovery
+	// shows, and delivery needs the same fields a subagent target would have.
+	// The id is re-proved WITH the acl argument here, so "this session may read
+	// this row" is re-established structurally at the point of delivery rather
+	// than by remembering an earlier check.
+	return narratorService.getById(peer.id, {
+		userId: scope.principal.userId,
+		isAdmin: scope.principal.isAdmin,
+		need: "read",
+	});
+}
+
+async function resolveAliasCandidate(
+	selector: string,
+	scope: Awaited<ReturnType<typeof getCommunicationScope>>,
+) {
+	for (const ownerId of [scope.caller.id, scope.teamParentId]) {
 		const inMemory = resolveTaskAlias(ownerId, selector);
 		if (inMemory !== selector) return inMemory;
 		const task = await backgroundTaskService.getByAlias(selector, ownerId);
@@ -464,6 +534,12 @@ async function resolveOneTarget(
 
 	const aliasCandidate = await resolveAliasCandidate(selector, scope);
 	const direct = await narratorService.getById(aliasCandidate).catch(() => null);
+	// A non-subagent row can only mean "this selector named another primary".
+	// That is the cross-team case, and it has to go back through the peer
+	// resolver — the bare getById above performs no access check.
+	if (direct && !isSubagentVariant(direct.variant)) {
+		return resolvePeerTarget(selector, scope);
+	}
 	// A task row keeps the alias printed at launch. After a restore gives that
 	// agent a suffix, the row must not hide the member who still holds the name.
 	// An in-memory registry entry is the current claim and still wins.
@@ -488,6 +564,13 @@ async function resolveOneTarget(
 	let candidates = await addressableMatches(selector, scope);
 
 	if (candidates.length === 0) {
+		// No subagent in the team matched. A primary may still have meant another
+		// primary by title or @handle, so the peer resolver gets one attempt
+		// before reporting the selector as unknown; a subagent caller never
+		// reaches it, keeping its failure message about the team.
+		if (!scope.callerIsSubagent && scope.principal) {
+			return resolvePeerTarget(selector, scope);
+		}
 		if (options.includeArchived) {
 			const archived = await resolveArchivedTarget(selector, scope);
 			if (archived) return archived;
@@ -1226,15 +1309,45 @@ function callerSubagentType(caller: Narrator): string {
 	return getSubagentType(caller.variant) ?? "subagent";
 }
 
-/** A communication relation does not imply a delegation or control relationship. */
+/**
+ * Prefix a sibling/child-bound message with a sender label so the recipient can
+ * tell who sent it. User-typed buffer messages (entered on the subagent page)
+ * bypass this path and are unaffected.
+ *
+ * `targetIsPeer` separates the two audiences a primary can write to. A parent
+ * announcing itself to its own child is "the parent speaking"; the same
+ * narrator writing to a peer is one narrator addressing another, and calling
+ * it "the parent" there would name a relationship that does not exist.
+ */
 function withSenderPrefix(
 	caller: Narrator,
 	asParent: boolean,
 	message: string,
 	locale: Locale,
+	targetIsPeer: boolean,
 ): string {
 	const isZh = locale === "zh-CN";
+	// `asParent` is true when this caller speaks as a delegator (parent → own child);
+	// otherwise a subagent is speaking to a sibling, and a primary is either writing
+	// to a peer or being reported to. Naming a nonexistent parent relation is what
+	// `targetIsPeer` exists to avoid.
+	if (!asParent && caller.type === "subagent") {
+		// Stays synchronous: the caller's own row carries its alias/title, so no
+		// query is needed to name the sender readably.
+		const siblingName = caller.title?.trim() || agentLabelFromNarrator(caller);
+		const label = isZh
+			? `[来自同级子代理"${siblingName}"（${callerSubagentType(caller)}）的消息]`
+			: `[Message from sibling subagent "${siblingName}" (${callerSubagentType(caller)})]`;
+		return `${label}\n${message}`;
+	}
 	const name = JSON.stringify(caller.title?.trim() || agentLabelFromNarrator(caller));
+	if (targetIsPeer) {
+		const peerName = caller.title?.trim() || agentLabelFromNarrator(caller);
+		const label = isZh
+			? `[来自叙述者"${peerName}"的消息]`
+			: `[Message from narrator "${peerName}"]`;
+		return `${label}\n${message}`;
+	}
 	const label = asParent
 		? isZh
 			? "[来自父叙述者的消息]"
@@ -1395,7 +1508,7 @@ export async function resolveCommunicationSendTargets(
 ): Promise<Narrator[]> {
 	return resolveSendTargets(
 		input,
-		await getCommunicationScope(input.callerNarratorId, input.signal),
+		await getCommunicationScope(input.callerNarratorId, undefined, input.signal),
 	);
 }
 
@@ -1423,11 +1536,24 @@ function blockedSendNote(
 export async function sendSubagentMessageDetailed(
 	input: SendSubagentInput,
 ): Promise<SendSubagentResult> {
-	const scope = await getCommunicationScope(input.callerNarratorId, input.signal);
+	// Only this path carries a user identity, so it is the only one where a
+	// primary may name another primary; Await/TeamStatus/ContextAsk resolve
+	// without a principal and stay inside the team.
+	const scope = await getCommunicationScope(
+		input.callerNarratorId,
+		await resolvePeerPrincipal(input.userId),
+		input.signal,
+	);
+
+	// A peer is a primary, so an interrupt can never be aimed at one.
+	if (input.doInterrupt && scope.callerIsSubagent) {
+		throw new Error("doInterrupt is only supported from a primary narrator to its child subagents");
+	}
 
 	// Resolve and authorize the WHOLE call before any enqueue or interrupt.
-	// Reaching a target is not control: an interrupt additionally needs the
-	// target's registered controller grant for "steer".
+
+	// Reaching a target (step 4 owns that rule) is not control: an interrupt additionally
+	// needs the target's registered controller grant for "steer".
 	const targets = await resolveSendTargets(input, scope);
 	// Exact archived IDs can fail individually without aborting live recipients.
 	const deliverable = targets.filter((target) => target.status !== "archived");
@@ -1471,12 +1597,46 @@ export async function sendSubagentMessageDetailed(
 		let label = toParent ? "parent" : agentLabelFromNarrator(target, teamRootOf(target));
 		try {
 			input.signal.throwIfAborted();
-			const fresh = await narratorService.getById(target.id, undefined, { signal: input.signal });
-			if (fresh.status === "archived") throw new Error("Target narrator is archived");
+
+			// A peer is a primary outside this caller's team, so it is the only kind of
+			// target whose read access has to be re-proved here: a subagent target was
+			// already resolved inside the caller's own tree, which is the stronger
+			// guarantee. Passing `acl` rather than re-querying makes the check
+			// structural at the point of delivery instead of a remembered earlier one.
+			const peerTarget = !isSubagentVariant(target.variant);
+			const fresh = await narratorService.getById(
+				target.id,
+				peerTarget && scope.principal
+					? { userId: scope.principal.userId, isAdmin: scope.principal.isAdmin, need: "read" }
+					: undefined,
+				{ signal: input.signal },
+			);
+			assertTargetAllowed(fresh, scope);
+			label = agentLabelFromNarrator(fresh, teamRootOf(fresh));
+			if (fresh.status === "archived") {
+				// One check for both kinds: it used to sit only on the subagent path, so a
+				// peer archived between resolution and delivery would have been sent to.
+				throw new Error(peerTarget ? "Target narrator is archived" : "Target subagent is archived");
+			}
+			// Reaching a target is not control, but a write still needs the live Send gate.
 			await assertCommunicationSendAuthorized(scope.caller.id, fresh.id);
-			if (!toParent) label = agentLabelFromNarrator(fresh, teamRootOf(fresh));
+
+			if (toParent) {
+				const delivered = await deliverSubagentMessageToParent(input, scope, fresh);
+				targetResults.push({ ...delivered, label });
+				sections.push(
+					delivered.status === "failed"
+						? `Failed to send to parent: ${delivered.error}`
+						: delivered.status === "started"
+							? "Sent to parent; its next eligible turn was scheduled."
+							: "Sent to parent; queued at a safe input boundary (reading not guaranteed).",
+				);
+				continue;
+			}
+
 			// Preflight skipped control for an archived ID. A restored target must
 			// pass the live Send gate and the same steer checks as any recipient.
+			const wantsControl = !!(input.doInterrupt || input.resume || modelRequest);
 			if (wantsControl && target.status === "archived") {
 				await authorizeAgentControl({
 					callerNarratorId: scope.caller.id,
@@ -1534,6 +1694,7 @@ export async function sendSubagentMessageDetailed(
 				asParent,
 				input.message,
 				input.locale as Locale,
+				!isSubagentVariant(fresh.variant),
 			);
 			// Keep display identity/body separate from unchanged model-facing text.
 			const senderIdentity = {
@@ -1552,8 +1713,17 @@ export async function sendSubagentMessageDetailed(
 				input.showToUser ?? false,
 			);
 			input.signal.throwIfAborted();
+			// `userId` here is NOT audit data — it becomes the RECIPIENT session's
+			// principal (`active._currentUserId`), and from there the identity every
+			// tool in that turn resolves ACL against. A peer is a different principal
+			// by construction, so it must never inherit the sender's: passing it would
+			// transplant the sender's read and send permissions into the recipient's
+			// workspace under the recipient's credentials and audit trail. The sender
+			// stays identified by `delivery.sender`, which is what renders the label.
 			const accepted = await enqueueInboxAgent(delivery, deliveredMessage, {
+				// Keep the sender on the row for audit, but never on a peer's principal.
 				createdBy: executionPrincipalOf(scope.caller)?.userId ?? null,
+				userId: peerTarget ? null : running ? undefined : (input.userId ?? null),
 			});
 			if (accepted.delivery.state === "cancelled" || accepted.delivery.state === "failed")
 				throw new Error(

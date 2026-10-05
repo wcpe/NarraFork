@@ -23,6 +23,7 @@ const READ_ONLY_TOOLS = new Set([
 	"ContextAsk",
 	"TeamStatus",
 	"Watch",
+	"PeerPeek",
 	"Recall",
 	...OUTLINE_READ_TOOLS,
 ]);

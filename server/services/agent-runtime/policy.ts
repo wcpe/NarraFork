@@ -60,6 +60,8 @@ const READ_TOOLS = Object.freeze([
 	// Only show passes a read-only execution policy; create remains gated.
 	"GenUI",
 	...OUTLINE_READ_TOOLS,
+	// 跨叙述者只读探查：只读对方标题/状态/最近若干轮对话，不发消息也不唤醒对方。
+	"PeerPeek",
 ]);
 const GENERAL_TOOLS = Object.freeze([...READ_TOOLS, "Write", "Edit", "Skill", OUTLINE_EDIT_TOOL]);
 /** Tools that create or continue another agent; hidden wherever spawning is not allowed. */

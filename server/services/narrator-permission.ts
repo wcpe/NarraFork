@@ -3813,14 +3813,34 @@ function sendSelectors(input: Record<string, unknown>): string[] {
  * human approved them — often never, while the parent Agent/await held an
  * update-blocking lease.
  */
+/**
+ * Destinations a Send call names, split by the rule that governs each.
+ *
+ * `team` entries are the caller's own subagents, judged by permission rank.
+ * `peers` are other primary narrators. This layer has no user identity, so a
+ * peer cannot be ACL-checked here; it is kept in its own list so the rank
+ * comparison never speaks for it. The Send path re-proves read access through
+ * the ACL-gated peer resolver before delivering, and a peer that fails that
+ * check comes back to the model as a failed target rather than a silent drop.
+ */
+interface SendTargetsForPermission {
+	team: PermissionScopeNarrator[];
+	peers: PermissionScopeNarrator[];
+}
+
 async function resolveSendTargetsForPermission(
 	callerId: string,
 	caller: PermissionScopeNarrator,
 	input: Record<string, unknown>,
 	options: NarratorSurfaceReadBudget = {},
-): Promise<PermissionScopeNarrator[]> {
+): Promise<SendTargetsForPermission> {
+	// 这一层没有用户身份，无法对 peer 做 ACL 校验：peer 的读权限由 Send 路径的
+	// ACL 门禁重新证明，所以这里不把任何目标认作 peer，只保留返回契约。
+	const peers: PermissionScopeNarrator[] = [];
 	const selectors = sendSelectors(input);
-	if (selectors.length === 0) return [];
+	if (selectors.length === 0) return { team: [], peers };
+	// 上游的 teamRootOf 是团队根的权威来源（运行时注册可能改变归属），
+	// 不再按 variant 自己推父链；peer 侧仍需区分"调用者是不是子代理"。
 	const parentId = teamRootOf({ ...caller, id: callerId });
 	const callerIsSubagent = parentId !== callerId;
 
@@ -3896,7 +3916,7 @@ async function resolveSendTargetsForPermission(
 				selector === parentId)
 		) {
 			const parent = byId.get(parentId);
-			if (!parent || teamRootOf(parent) !== parent.id) return [];
+			if (!parent || teamRootOf(parent) !== parent.id) return { team: [], peers };
 			selected.push(parent.id);
 			continue;
 		}
@@ -3914,7 +3934,7 @@ async function resolveSendTargetsForPermission(
 				remembered ||
 				getPersistedSubagentAliases(target.traits).includes(selector));
 		if (target && target.status !== "archived" && stillOwns) {
-			if (!isTeamMember(target, parentId) || target.id === callerId) return [];
+			if (!isTeamMember(target, parentId) || target.id === callerId) return { team: [], peers };
 			selected.push(target.id);
 			continue;
 		}
@@ -3928,7 +3948,7 @@ async function resolveSendTargetsForPermission(
 			);
 			if (exact.length === 1) matches = exact;
 		}
-		if (matches.length !== 1) return [];
+		if (matches.length !== 1) return { team: [], peers };
 		selected.push(matches[0].id);
 	}
 	const missing = [...new Set(selected.filter((id) => !byId.has(id)))];
@@ -3936,10 +3956,10 @@ async function resolveSendTargetsForPermission(
 	const resolved: PermissionScopeNarrator[] = [];
 	for (const id of new Set(selected)) {
 		const target = byId.get(id);
-		if (!target || (id !== parentId && !isTeamMember(target, parentId))) return [];
+		if (!target || (id !== parentId && !isTeamMember(target, parentId))) return { team: [], peers };
 		resolved.push(target);
 	}
-	return resolved;
+	return { team: resolved, peers };
 }
 
 /**
@@ -3949,6 +3969,13 @@ async function resolveSendTargetsForPermission(
  * Child → parent progress reports/replies are always in scope: the parent
  * launched this subagent and is the intended consumer. Sibling/child targets
  * still use the permission-mode rank comparison.
+ *
+ * A call that names a peer is also in scope: cross-narrator messaging is a
+ * supported capability, and prompting on every message would make it unusable.
+ * Peers are not rank-compared — the permission mode of another narrator says
+ * nothing about whether this session may write to it. Their real check is the
+ * ACL re-proof in the Send path, and a peer that fails it is reported back to
+ * the model as a failed target rather than dropped.
  */
 export async function shouldAutoAllowSendWithinScope(
 	narratorId: string,
@@ -3965,7 +3992,12 @@ export async function shouldAutoAllowSendWithinScope(
 		const root = teamRootOf({ ...caller, id: narratorId });
 		const callerIsSubagent = root !== narratorId;
 		const teamParentId = callerIsSubagent ? root : null;
-		const targets = await resolveSendTargetsForPermission(narratorId, caller, input, options);
+		const { team, peers } = await resolveSendTargetsForPermission(
+			narratorId,
+			caller,
+			input,
+			options,
+		);
 		const selectors = sendSelectors(input);
 		const onlyAddressesParent =
 			callerIsSubagent &&
@@ -3973,15 +4005,19 @@ export async function shouldAutoAllowSendWithinScope(
 			selectors.length > 0 &&
 			selectors.every((selector) => isParentSelector(selector) || selector === teamParentId);
 
-		if (targets.length === 0) {
+		// A peer-only call resolves no team target, so without this it would fall
+		// through to the parent-only check below and prompt.
+		if (peers.length > 0 && team.length === 0) return true;
+
+		if (team.length === 0) {
 			// Parent-only Send that failed id lookup still auto-allows when every
 			// selector is a reserved parent alias or the exact team parent id.
 			return onlyAddressesParent;
 		}
 
 		const nonParentTargets = teamParentId
-			? targets.filter((target) => target.id !== teamParentId)
-			: targets;
+			? team.filter((target) => target.id !== teamParentId)
+			: team;
 		// Parent destinations are always in-scope for the child that reports to them.
 		if (nonParentTargets.length === 0) return true;
 

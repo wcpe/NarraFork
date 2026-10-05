@@ -33,31 +33,48 @@ const MODEL_DESCRIPTION =
 	"pool as the Agent call; a running subagent switches at its next model request. Combine with " +
 	"resume=true to retry a subagent that failed on its previous model.";
 
+/**
+ * Parameter copy, declared once and consumed by BOTH schemas below.
+ *
+ * `buildRawJsonSchema` hand-writes the JSON Schema while `parameters` carries
+ * the Zod one, so a description edited in only one place silently reaches some
+ * providers and not others. These constants are the single source; a wording
+ * change now lands in both.
+ */
+const PARAM_COPY = {
+	id: 'Target ID or alias. A primary narrator may also name another primary narrator you can read (peer) by id, @handle, or title. Subagents may use "parent" to reach their parent narrator.',
+	ids: "Target IDs or aliases. Subagents may mix parent/main with sibling targets; a primary narrator may mix child-subagent and peer targets.",
+	name: "Target title, alias, @handle, or unique ID prefix. For a primary narrator this may match another readable narrator's title or @handle.",
+	names: "Target titles, aliases, @handles, or unique ID prefixes.",
+	message: "Message to send to the target(s).",
+	doInterrupt:
+		"Interrupt an active foreground child subagent after queuing the message. Use only " +
+		"for an urgent correction that requires stopping current work, never for status polling. " +
+		"Interrupting a worker subagent also cancels the helper agents it launched. " +
+		"Never applies to peer narrators.",
+} as const;
+
 function buildRawJsonSchema(): Record<string, unknown> {
 	const properties: Record<string, unknown> = {
 		id: {
-			description:
-				'Target session ID or unambiguous alias. Subagents may use "parent" for their currently reachable delegator.',
+			description: PARAM_COPY.id,
 			type: "string",
 		},
 		ids: {
-			description:
-				"Target session IDs or unambiguous aliases. May mix reachable parent/main, group members and exact peers for ordinary messages.",
+			description: PARAM_COPY.ids,
 			type: "array",
 			items: { type: "string" },
 		},
 		name: {
-			description:
-				"Target session title, alias, handle, or unique ID prefix. Use a full ID to disambiguate.",
+			description: PARAM_COPY.name,
 			type: "string",
 		},
 		names: {
-			description:
-				"Target session titles, aliases, handles, or unique ID prefixes. Ambiguous names are rejected.",
+			description: PARAM_COPY.names,
 			type: "array",
 			items: { type: "string" },
 		},
-		message: { description: "Message to send to the target session(s).", type: "string" },
+		message: { description: PARAM_COPY.message, type: "string" },
 		show_to_user: { description: SHOW_TO_USER_DESCRIPTION, type: "boolean" },
 		doInterrupt: {
 			description:
@@ -83,16 +100,10 @@ function buildRawJsonSchema(): Record<string, unknown> {
 export const sendTool: ToolDefinition = {
 	name: "Send",
 	description:
-		"Send a message to one or more currently reachable sessions: all delegation levels in your " +
-		"communication group, or your exact explicitly connected peers. Connections are not transitive " +
-		"and grant no control or history access. Use full narrator IDs when titles or aliases are " +
-		"ambiguous or the bounded communication list is truncated; an omitted ID is checked directly. " +
-		'Subagents may report progress to the narrator that launched them via "parent" (or "main"), ' +
-		"but ordinary Send to parent/main also requires current communication reachability. " +
-		"Ordinary asynchronous messages may mix parent and sibling targets, other group members and " +
-		"exact peers in one call; aliases for the same recipient are deduplicated. " +
-		"Interrupt/resume/model still require the target's existing controller grant; communication " +
-		"reachability does not expand ContextAsk, Stop or TeamStatus. " +
+		"Send a message to one or more accessible narrators. " +
+		"Primary narrators may send to their child subagents and to other primary narrators they " +
+		"can read (peers); subagents may send to sibling subagents. " +
+		'Subagents may also report progress to the narrator that launched them via "parent" (or "main"). Ordinary asynchronous messages may mix parent and sibling targets in one call; aliases for the same recipient are deduplicated. ' +
 		"Foreground reports are durably queued until the parent's safe input boundary; they do not start a second parent loop or guarantee immediate reading. Each target is accepted independently after whole-call authorization; partial failures preserve successful deliveries. " +
 		"Every message wakes its recipient and costs it a turn, so send one only when it carries " +
 		"something the recipient needs in order to act: new information, a changed requirement, a " +
@@ -105,37 +116,20 @@ export const sendTool: ToolDefinition = {
 		"message is one they would want to read in full (a finding, a conclusion, a decision, a " +
 		"blocker, a hand-off of results), set show_to_user: true; routine coordination leaves it " +
 		"unset. It affects display only. " +
+		"A peer message wakes an idle peer exactly as a user message would, so name a peer only " +
+		'when it should act. Discover peers with TeamStatus({ action: "list_peers" }) and read ' +
+		"one with PeerPeek before writing to someone you have not worked with. " +
 		"Messages have a 256 KiB UTF-8 body limit; larger content must use a file reference or summary. " +
 		"Set doInterrupt=true only when the current work must stop immediately; never use it merely " +
 		"because a short wait timed out or you are impatient. " +
 		"Send never waits for an answer: a recipient answers with its own Send, which arrives as a " +
 		"message and wakes you when idle. After sending, continue other work or end your turn.",
 	parameters: z.object({
-		id: z
-			.string()
-			.optional()
-			.describe(
-				'Target session ID or unambiguous alias. Subagents may use "parent" for their currently reachable delegator.',
-			),
-		ids: z
-			.array(z.string())
-			.optional()
-			.describe(
-				"Target session IDs or unambiguous aliases. May mix reachable parent/main, group members and exact peers for ordinary messages.",
-			),
-		name: z
-			.string()
-			.optional()
-			.describe(
-				"Target session title, alias, handle, or unique ID prefix. Use a full ID to disambiguate.",
-			),
-		names: z
-			.array(z.string())
-			.optional()
-			.describe(
-				"Target session titles, aliases, handles, or unique ID prefixes. Ambiguous names are rejected.",
-			),
-		message: z.string().describe("Message to send to the target session(s)."),
+		id: z.string().optional().describe(PARAM_COPY.id),
+		ids: z.array(z.string()).optional().describe(PARAM_COPY.ids),
+		name: z.string().optional().describe(PARAM_COPY.name),
+		names: z.array(z.string()).optional().describe(PARAM_COPY.names),
+		message: z.string().describe(PARAM_COPY.message),
 		show_to_user: z.boolean().optional().describe(SHOW_TO_USER_DESCRIPTION),
 		user: z.string().optional().describe(USER_TARGET_DESCRIPTION),
 		doInterrupt: z
