@@ -1,0 +1,6 @@
+{
+	"version": "0.9.16-wcpe.1",
+	"date": "2026-11-21",
+	"en": "## New Features\n\n- Plugins from external executor integrations can now drive a narrator: a new `tools.invoke` capability lets a plugin ask a narrator to run one tool, which still passes through that narrator's own permission handler, tool switches and input schema. The plugin gains no authority the session would not already have.\n- A new `narrator.importTranscript` capability writes historical messages (user, assistant and tool) into a narrator's transcript without starting an agent loop, for importing conversations from outside NarraFork.\n\nBoth capabilities are off unless a grant is issued, and both appear in the admin capability list with their risk level.",
+	"zh-CN": "## 新增功能\n\n- 外部执行器集成可驱动叙述者：新增 `tools.invoke` 能力，插件可请求某个叙述者执行一个工具。该请求仍经过叙述者自己的权限处理器、工具开关与输入校验，插件不会获得该会话本来没有的权限。\n- 新增 `narrator.importTranscript` 能力，可把历史消息（用户、助手与工具）写入叙述者会话记录，且不启动 agent 循环，用于从 NarraFork 之外导入会话。\n\n两项能力都需要显式授权才会生效，并已连同风险等级出现在管理端能力列表中。"
+}
