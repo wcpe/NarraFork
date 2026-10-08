@@ -1303,9 +1303,15 @@ export async function resumeRecoverySubagents(
 					skipped.push({ id: subagentId, reason: "no_longer_failed" });
 					continue;
 				}
-				const turnStartedAtMs = Date.parse(parent?.turnStartedAt ?? "");
-				if (recoveryFailureTimeInTurn(subagent, turnStartedAtMs) == null) {
-					skipped.push({ id: subagentId, reason: "failure_outside_latest_turn" });
+				// 手动重试由用户明确发起，不再用「最新 turn」判定：卡片属于生成它的那个
+				// turn，父叙述者此后跑过的任何 turn（包括上一次重试自己用 sendMessage
+				// 开启的那个）都会让 turnStartedAt 前移，把卡片上的失败项永久锁死——而 UI
+				// 仍在提示「可再次重试」。这里只要求失败证据存在，具体失败时刻不再约束。
+				// 水印（recoveryOffered）已经承担了防重复职责，无需在此二次把关。
+				// 卡片生成路径仍保留 turn 判定（selectRecoveryCardCandidates）：那里它的
+				// 作用是防止卡片混入属于更早 turn 的失败，是正确的。
+				if (recoveryFailureTimeMs(subagent) == null) {
+					skipped.push({ id: subagentId, reason: "failure_time_unknown" });
 					continue;
 				}
 				const { getExecutionOwner } = await import("./agent-runtime/ownership");

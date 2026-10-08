@@ -712,61 +712,8 @@ describe("resumeRecoverySubagents DB recovery", () => {
 	}
 });
 
-describe("recovery admission uses the parent's latest turn", () => {
-	test("resume batches missing target metadata and tasks and preserves only the read budget", async () => {
-		await seedParent();
-		const original = workerRead.readQuery;
-		const budget = {
-			signal: new AbortController().signal,
-			deadlineAt: Date.now() + 10_000,
-			timeoutMs: 2_000,
-		};
-		const read = spyOn(workerRead, "readQuery").mockImplementation((async (query, options) => {
-			expect(options).toEqual({
-				...budget,
-				executionPolicy: "worker-required",
-				maxRows: options?.maxRows,
-			});
-			return original(query as Parameters<typeof workerRead.readQuery>[0], options);
-		}) as typeof workerRead.readQuery);
-		const result = await resumeRecoverySubagents({
-			...resumeInput,
-			...budget,
-			subagentIds: Array.from({ length: 150 }, (_, i) => `missing-${i}`),
-		});
-		expect(read.mock.calls.map((call) => call[1]?.maxRows)).toEqual([
-			1, 1_000, 1_000, 1_000, 1_000,
-		]);
-		expect(result.resumed).toEqual([]);
-		expect(result.skipped).toHaveLength(150);
-	});
-
-	for (const change of ["parent", "subagent"] as const) {
-		test(`a ${change} changed after the batched Worker reads conflicts before task admission`, async () => {
-			await seedRecoverableSubagent("sub-fails", "retry-fails");
-			const resume = mockSuccessfulResume();
-			const original = backgroundTaskService.createAgentTask.bind(backgroundTaskService);
-			spyOn(backgroundTaskService, "createAgentTask").mockImplementation(async (input) => {
-				if (change === "parent")
-					db.update(narrators)
-						.set({ turnStartedAt: FAILED_AT })
-						.where(eq(narrators.id, PARENT_ID))
-						.run();
-				else
-					db.update(narrators).set({ substatus: "[]" }).where(eq(narrators.id, "sub-fails")).run();
-				return original(input);
-			});
-			expect(
-				await captureWorkerRejection(
-					resumeRecoverySubagents({ ...resumeInput, subagentIds: ["sub-fails"] }),
-				),
-			).toMatchObject({ statusCode: 409, code: "RUNTIME_READ_CONFLICT" });
-			expect(resume).not.toHaveBeenCalled();
-			expect(await readBackgroundTask("sub-fails")).toBeUndefined();
-		});
-	}
-
-	test("an old card cannot restart a failure preceding the new parent turn", async () => {
+describe("recovery admission: offering uses the latest turn, retrying does not", () => {
+	test("an old card can still restart a failure preceding the new parent turn", async () => {
 		await seedRecoverableSubagent("sub-fails", "retry-fails");
 		await seedRecoverableSubagent("sub-works", "retry-works");
 		await db.update(narrators).set({ turnStartedAt: FAILED_AT }).where(eq(narrators.id, PARENT_ID));
@@ -779,28 +726,47 @@ describe("recovery admission uses the parent's latest turn", () => {
 			.where(eq(narrators.id, "sub-fails"));
 		const resume = mockSuccessfulResume();
 
+		// 手动重试是用户的明确授权：卡片属于生成它的那个 turn，此后父叙述者跑过的
+		// 新 turn 不该让卡片上的失败项失效，否则 UI 的「可再次重试」永远无法兑现。
 		expect(await resumeRecoverySubagents(resumeInput)).toEqual({
-			resumed: ["retry-works"],
-			skipped: [{ id: "sub-fails", reason: "failure_outside_latest_turn" }],
+			resumed: ["retry-fails", "retry-works"],
+			skipped: [],
 		});
-		expect(continuedIds(resume)).toEqual(["sub-works"]);
-		expect(await readBackgroundTask("sub-fails")).toBeUndefined();
+		expect(continuedIds(resume)).toEqual(["sub-fails", "sub-works"]);
+	});
+
+	test("a retry that started a new turn does not lock out the remaining items", async () => {
+		// 死锁场景：上一次重试（mode notify）通过 sendMessage 开启了新 turn，
+		// turnStartedAt 前移，使卡片上尚未恢复的失败项再也无法重试。
+		await seedRecoverableSubagent("sub-fails", "retry-fails");
+		await db
+			.update(narrators)
+			.set({ turnStartedAt: new Date(FAILED_AT_MS + 60_000).toISOString() })
+			.where(eq(narrators.id, PARENT_ID));
+		const resume = mockSuccessfulResume();
+
+		expect(await resumeRecoverySubagents({ ...resumeInput, subagentIds: ["sub-fails"] })).toEqual({
+			resumed: ["retry-fails"],
+			skipped: [],
+		});
+		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
 	for (const turnStartedAt of [null, "not-a-date"]) {
-		test(`unknown parent turn (${turnStartedAt}) refuses both offering and execution`, async () => {
+		test(`unknown parent turn (${turnStartedAt}) refuses offering but still admits an authorized retry`, async () => {
 			await seedRecoverableSubagent("sub-fails", "retry-fails");
 			await db.update(narrators).set({ turnStartedAt }).where(eq(narrators.id, PARENT_ID));
 			const resume = mockSuccessfulResume();
+			// 生成卡片仍需要可判定的 turn：没有 turn 就没有「这次失败的这一批工作」。
 			expect(await persistSubagentRecoveryCard(PARENT_ID)).toBe(false);
+			// 但用户点击的是已有卡片上的项，失败证据齐备即可恢复。
 			expect(await resumeRecoverySubagents({ ...resumeInput, subagentIds: ["sub-fails"] })).toEqual(
 				{
-					resumed: [],
-					skipped: [{ id: "sub-fails", reason: "failure_outside_latest_turn" }],
+					resumed: ["retry-fails"],
+					skipped: [],
 				},
 			);
-			expect(resume).not.toHaveBeenCalled();
-			expect(await readBackgroundTask("sub-fails")).toBeUndefined();
+			expect(resume).toHaveBeenCalledTimes(1);
 		});
 	}
 
@@ -819,6 +785,7 @@ describe("recovery admission uses the parent's latest turn", () => {
 		expect(await persistSubagentRecoveryCard(PARENT_ID)).toBe(false);
 		const result = await resumeRecoverySubagents({ ...resumeInput, subagentIds: ["sub-fails"] });
 		expect(result.resumed).toEqual([]);
+		expect(result.skipped).toEqual([{ id: "sub-fails", reason: "failure_time_unknown" }]);
 		expect(resume).not.toHaveBeenCalled();
 	});
 
