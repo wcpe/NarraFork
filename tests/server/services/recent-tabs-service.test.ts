@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { type PersistedRecentTab, RECENT_TABS_STORAGE_LIMIT } from "@shared/recent-tabs";
 import { eq } from "drizzle-orm";
 import {
@@ -10,6 +10,7 @@ import {
 	users,
 	workspaces,
 } from "../../../server/db/schema";
+import { userPreferencesLock } from "../../../server/lib/async-mutex";
 import {
 	closeRuntimeTestDb,
 	getRuntimeTestDb,
@@ -97,6 +98,18 @@ function seedReadableLegacyTabs(
 				.run();
 		}
 	}
+}
+
+function seedOrphanPreferences(userId: string, tabs: PersistedRecentTab[]): void {
+	db.insert(userPreferences)
+		.values({
+			id: `pref-${userId}`,
+			userId,
+			recentTabs: JSON.stringify(tabs),
+			createdAt: NOW,
+			updatedAt: NOW,
+		})
+		.run();
 }
 
 function makeTab(id: string, overrides: Partial<PersistedRecentTab> = {}): PersistedRecentTab {
@@ -275,6 +288,185 @@ describe("recent-tabs lazy migration", () => {
 		expect(db.select().from(userRecentTabsMeta).get()?.revision).toBe(0);
 		const shadow = db.select().from(userPreferences).get();
 		expect(JSON.parse(shadow?.recentTabs ?? "[]")).toHaveLength(20);
+	});
+});
+
+describe("recent-tabs migration user lifecycle", () => {
+	beforeEach(() => {
+		expect(sqlite.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+	});
+
+	for (const orphanTabs of [[], [makeTab("unrelated-orphan")]]) {
+		it(`migrates valid users without visiting ${orphanTabs.length ? "populated" : "empty"} orphan preferences`, async () => {
+			seedLegacyTabs([makeTab("target")]);
+			seedOrphanPreferences("a-orphan", orphanTabs);
+			const orphanBefore = db
+				.select()
+				.from(userPreferences)
+				.where(eq(userPreferences.userId, "a-orphan"))
+				.get();
+			const acquireSpy = spyOn(userPreferencesLock, "acquire");
+
+			try {
+				await expect(recentTabs.ensureAllRecentTabsMigrated()).resolves.toBeUndefined();
+				expect(await recentTabs.getRecentTabUserIdsForNarrator("target")).toEqual(["user-1"]);
+				expect(await recentTabs.getRecentTabUserIds("narrator", "target")).toEqual(["user-1"]);
+				expect(acquireSpy.mock.calls.map(([userId]) => userId)).toEqual(["user-1"]);
+			} finally {
+				acquireSpy.mockRestore();
+			}
+
+			expect(storedKeys()).toEqual(["narrator:target"]);
+			expect(db.select().from(userRecentTabsMeta).all()).toMatchObject([
+				{ userId: "user-1", revision: 0 },
+			]);
+			expect(storedKeys("a-orphan")).toEqual([]);
+			expect(
+				db.select().from(userPreferences).where(eq(userPreferences.userId, "a-orphan")).get(),
+			).toEqual(orphanBefore);
+			expect(db.select({ id: users.id }).from(users).all()).toEqual([{ id: "user-1" }]);
+		});
+
+		it(`repeatedly skips ${orphanTabs.length ? "populated" : "empty"} orphan-only preferences without writes`, async () => {
+			seedOrphanPreferences("a-orphan", orphanTabs);
+			const preferencesBefore = db.select().from(userPreferences).all();
+			const changesBefore = sqlite.query("SELECT total_changes() AS count").get();
+			const acquireSpy = spyOn(userPreferencesLock, "acquire");
+
+			try {
+				for (let pass = 0; pass < 3; pass++) {
+					await expect(recentTabs.ensureAllRecentTabsMigrated()).resolves.toBeUndefined();
+					expect(await recentTabs.getRecentTabUserIdsForNarrator("target")).toEqual([]);
+					expect(await recentTabs.getRecentTabUserIds("narrator", "target")).toEqual([]);
+				}
+				expect(acquireSpy).not.toHaveBeenCalled();
+			} finally {
+				acquireSpy.mockRestore();
+			}
+
+			await expect(recentTabs.ensureMigrated("a-orphan")).resolves.toBe(0);
+			await expect(recentTabs.ensureMigrated("a-orphan")).resolves.toBe(0);
+			expect(sqlite.query("SELECT total_changes() AS count").get()).toEqual(changesBefore);
+			expect(db.select().from(userPreferences).all()).toEqual(preferencesBefore);
+			expect(db.select().from(userRecentTabs).all()).toEqual([]);
+			expect(db.select().from(userRecentTabsMeta).all()).toEqual([]);
+			expect(db.select({ id: users.id }).from(users).all()).toEqual([]);
+		});
+	}
+
+	it("does not create preferences or migration metadata for a missing user", async () => {
+		const changesBefore = sqlite.query("SELECT total_changes() AS count").get();
+
+		await expect(recentTabs.ensureMigrated("missing-user")).resolves.toBe(0);
+
+		expect(sqlite.query("SELECT total_changes() AS count").get()).toEqual(changesBefore);
+		expect(db.select().from(userPreferences).all()).toEqual([]);
+		expect(db.select().from(userRecentTabs).all()).toEqual([]);
+		expect(db.select().from(userRecentTabsMeta).all()).toEqual([]);
+		expect(db.select({ id: users.id }).from(users).all()).toEqual([]);
+	});
+
+	it("syncs a valid user's title despite unrelated orphan preferences", async () => {
+		seedLegacyTabs([makeTab("n-title", { title: "Old title" })]);
+		seedOrphanPreferences("a-orphan", [makeTab("unrelated-orphan")]);
+		const orphanBefore = db
+			.select()
+			.from(userPreferences)
+			.where(eq(userPreferences.userId, "a-orphan"))
+			.get();
+
+		await recentTabs.syncNarratorTitleToRecentTabs("n-title", "New title");
+
+		expect(
+			db
+				.select({ userId: userRecentTabs.userId, title: userRecentTabs.title })
+				.from(userRecentTabs)
+				.all(),
+		).toEqual([{ userId: "user-1", title: "New title" }]);
+		expect(db.select().from(userRecentTabsMeta).all()).toMatchObject([
+			{ userId: "user-1", revision: 1 },
+		]);
+		expect(
+			db.select().from(userPreferences).where(eq(userPreferences.userId, "a-orphan")).get(),
+		).toEqual(orphanBefore);
+		expect(broadcasts.map(({ userId }) => userId)).toEqual(["user-1"]);
+	});
+
+	it("skips a selected user deleted while migration waits for the preferences lock", async () => {
+		seedLegacyTabs([makeTab("target")]);
+		const preferencesBefore = db.select().from(userPreferences).all();
+		const lockEntered = Promise.withResolvers<void>();
+		const releaseLock = Promise.withResolvers<void>();
+		const holder = userPreferencesLock.acquire("user-1", async () => {
+			lockEntered.resolve();
+			await releaseLock.promise;
+		});
+		await lockEntered.promise;
+
+		const selected = Promise.withResolvers<void>();
+		const acquire = userPreferencesLock.acquire.bind(userPreferencesLock);
+		const acquireSpy = spyOn(userPreferencesLock, "acquire").mockImplementation(
+			<T>(userId: string, callback: () => Promise<T>): Promise<T> => {
+				const queued = acquire(userId, callback);
+				selected.resolve();
+				return queued;
+			},
+		);
+		const migrationResult = Promise.allSettled([recentTabs.ensureAllRecentTabsMigrated()]);
+
+		try {
+			await selected.promise;
+			expect(acquireSpy).toHaveBeenCalledWith("user-1", expect.any(Function));
+			expect(userPreferencesLock.isLocked("user-1")).toBe(true);
+			db.delete(users).where(eq(users.id, "user-1")).run();
+			const changesAfterDeletion = sqlite.query("SELECT total_changes() AS count").get();
+			releaseLock.resolve();
+			await holder;
+
+			expect(await migrationResult).toEqual([{ status: "fulfilled", value: undefined }]);
+			await expect(recentTabs.ensureAllRecentTabsMigrated()).resolves.toBeUndefined();
+			expect(await recentTabs.getRecentTabUserIdsForNarrator("target")).toEqual([]);
+			expect(sqlite.query("SELECT total_changes() AS count").get()).toEqual(changesAfterDeletion);
+			expect(db.select({ id: users.id }).from(users).all()).toEqual([]);
+			expect(db.select().from(userRecentTabs).all()).toEqual([]);
+			expect(db.select().from(userRecentTabsMeta).all()).toEqual([]);
+			expect(db.select().from(userPreferences).all()).toEqual(preferencesBefore);
+		} finally {
+			releaseLock.resolve();
+			await holder;
+			await migrationResult;
+			acquireSpy.mockRestore();
+		}
+	});
+
+	it("propagates ordinary SQL failures, rolls back every write, and allows a retry", async () => {
+		seedLegacyTabs(Array.from({ length: 25 }, (_, index) => makeTab(`n-${index}`)));
+		const preferencesBefore = db.select().from(userPreferences).all();
+		// 在最后的影子偏好写入阶段注入故障，验证已写的 rows 和 meta 也随事务回滚。
+		sqlite.run(`CREATE TEMP TRIGGER recent_tabs_migration_failure
+			BEFORE UPDATE OF recent_tabs ON user_preferences
+			WHEN NEW.user_id = 'user-1'
+			BEGIN SELECT RAISE(ABORT, 'recent tabs migration write failure'); END`);
+
+		try {
+			await expect(recentTabs.ensureAllRecentTabsMigrated()).rejects.toThrow(
+				"recent tabs migration write failure",
+			);
+			expect(db.select().from(userRecentTabs).all()).toEqual([]);
+			expect(db.select().from(userRecentTabsMeta).all()).toEqual([]);
+			expect(db.select().from(userPreferences).all()).toEqual(preferencesBefore);
+		} finally {
+			sqlite.run("DROP TRIGGER IF EXISTS recent_tabs_migration_failure");
+		}
+
+		await expect(recentTabs.ensureAllRecentTabsMigrated()).resolves.toBeUndefined();
+		expect(storedKeys()).toHaveLength(25);
+		expect(db.select().from(userRecentTabsMeta).all()).toMatchObject([
+			{ userId: "user-1", revision: 0 },
+		]);
+		expect(JSON.parse(db.select().from(userPreferences).get()?.recentTabs ?? "[]")).toHaveLength(
+			20,
+		);
 	});
 });
 

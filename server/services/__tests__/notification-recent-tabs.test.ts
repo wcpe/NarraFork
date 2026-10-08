@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { logger } from "@server/lib/logger";
 import { eq } from "drizzle-orm";
 import { cleanDb } from "../../../tests/setup";
 import {
@@ -29,12 +30,15 @@ const { handleAttention } = await import("../notification-service");
 const NOW = "2026-07-19T00:00:00.000Z";
 const originalFetch = globalThis.fetch;
 const requests: Array<{ url: string; init?: RequestInit }> = [];
+const deliveryLog = spyOn(logger, "info");
 
 beforeEach(() => {
+	expect(sqlite.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
 	requests.length = 0;
+	deliveryLog.mockClear();
 	globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
 		requests.push({ url: String(input), init });
-		return new Response("ok", { status: 200 });
+		return Response.json({ errcode: 0, errmsg: "ok" });
 	}) as unknown as typeof fetch;
 });
 
@@ -83,10 +87,7 @@ describe("notification recent-tabs consumer", () => {
 				id: "narrator-notify",
 				title: "Indexed narrator",
 				status: "idle",
-				// This test is about which users the recent-tab index yields, not about who
-				// may see the narrator. Notification fan-out now also drops recipients who
-				// cannot read it (see filterUsersWhoCanRead), so a default-private fixture
-				// would make the assertion fail for an unrelated reason.
+				// 本用例验证索引选出的接收者；公开叙述者避免默认私有权限干扰索引断言。
 				visibility: "public",
 				createdAt: NOW,
 				updatedAt: NOW,
@@ -123,6 +124,10 @@ describe("notification recent-tabs consumer", () => {
 		expect(requests).toHaveLength(1);
 		expect(requests[0]?.url).toContain("https://example.test/hook?access=1");
 		expect(String(requests[0]?.init?.body)).toContain("Indexed narrator");
+		expect(deliveryLog).toHaveBeenCalledWith(
+			"Webhook notification delivery",
+			expect.objectContaining({ userId: "relevant-user", channel: "dingtalk", status: "success" }),
+		);
 		expect(
 			db
 				.select({ recentTabs: userPreferences.recentTabs })
@@ -130,6 +135,78 @@ describe("notification recent-tabs consumer", () => {
 				.where(eq(userPreferences.userId, "relevant-user"))
 				.get()?.recentTabs,
 		).toBe("[]");
+	});
+
+	it("delivers successfully to an authorized user despite unrelated orphan preferences", async () => {
+		seedUser("relevant-user", true);
+		db.insert(narrators)
+			.values({
+				id: "narrator-notify",
+				title: "Authorized narrator",
+				status: "idle",
+				ownerUserId: "relevant-user",
+				visibility: "private",
+				createdAt: NOW,
+				updatedAt: NOW,
+			})
+			.run();
+		db.update(userPreferences)
+			.set({
+				recentTabs: JSON.stringify([
+					{
+						type: "narrator",
+						id: "narrator-notify",
+						title: "Authorized narrator",
+						lastVisitedAt: 1,
+					},
+				]),
+			})
+			.where(eq(userPreferences.userId, "relevant-user"))
+			.run();
+		db.insert(userPreferences)
+			.values({
+				id: "pref-orphan",
+				userId: "a-orphan",
+				recentTabs: JSON.stringify([
+					{ type: "narrator", id: "unrelated-narrator", title: "Orphan tab", lastVisitedAt: 1 },
+				]),
+				notifyDingtalkEnabled: true,
+				notifyDingtalkWebhook: "https://example.test/orphan-hook",
+				createdAt: NOW,
+				updatedAt: NOW,
+			})
+			.run();
+		const orphanBefore = db
+			.select()
+			.from(userPreferences)
+			.where(eq(userPreferences.userId, "a-orphan"))
+			.get();
+
+		await handleAttention("narrator-notify", "done");
+
+		expect(requests).toHaveLength(1);
+		expect(requests[0]?.url).toBe("https://example.test/hook?access=1");
+		expect(String(requests[0]?.init?.body)).toContain("Authorized narrator");
+		expect(deliveryLog).toHaveBeenCalledWith(
+			"Webhook notification delivery",
+			expect.objectContaining({
+				source: "automatic",
+				narratorId: "narrator-notify",
+				userId: "relevant-user",
+				channel: "dingtalk",
+				status: "success",
+			}),
+		);
+		expect(db.select({ userId: userRecentTabs.userId }).from(userRecentTabs).all()).toEqual([
+			{ userId: "relevant-user" },
+		]);
+		expect(db.select({ userId: userRecentTabsMeta.userId }).from(userRecentTabsMeta).all()).toEqual(
+			[{ userId: "relevant-user" }],
+		);
+		expect(db.select({ id: users.id }).from(users).all()).toEqual([{ id: "relevant-user" }]);
+		expect(
+			db.select().from(userPreferences).where(eq(userPreferences.userId, "a-orphan")).get(),
+		).toEqual(orphanBefore);
 	});
 
 	it("does not notify a user who can no longer read the narrator", async () => {

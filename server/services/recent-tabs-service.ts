@@ -857,6 +857,10 @@ function ensureMigratedLocked(userId: string): number {
 	const now = new Date().toISOString();
 
 	db.transaction((tx) => {
+		// 等待偏好锁期间用户可能被删除；迁移保留孤儿偏好，不再写入外键子表。
+		const user = tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).get();
+		if (!user) return;
+
 		insertRowsInTransaction(tx, userId, tabs, [], now);
 		tx.insert(userRecentTabsMeta)
 			.values({
@@ -888,6 +892,8 @@ async function runAllRecentTabsMigration(): Promise<void> {
 			db
 				.select({ userId: userPreferences.userId })
 				.from(userPreferences)
+				// 已删除用户遗留的偏好行没有可迁移的标签归属，直接跳过。
+				.innerJoin(users, eq(users.id, userPreferences.userId))
 				.leftJoin(userRecentTabsMeta, eq(userRecentTabsMeta.userId, userPreferences.userId))
 				.where(
 					and(
@@ -912,6 +918,8 @@ async function migratePendingRecentTabsUsers(): Promise<void> {
 		db
 			.select({ userId: userPreferences.userId })
 			.from(userPreferences)
+			// 同上：已删除用户的孤儿偏好不触发整批迁移。
+			.innerJoin(users, eq(users.id, userPreferences.userId))
 			.leftJoin(userRecentTabsMeta, eq(userRecentTabsMeta.userId, userPreferences.userId))
 			.where(isNull(userRecentTabsMeta.userId))
 			.limit(1),
