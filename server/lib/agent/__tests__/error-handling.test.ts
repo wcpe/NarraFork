@@ -29,6 +29,25 @@ describe("agent error handling", () => {
 		);
 	});
 
+	test("treats HTTP/2 stream failures as retryable", () => {
+		// 上游/中转原样透传的连接级瞬断文本：以前只认 stream_read_error /
+		// stream read error，这种写法会被判成不可重试。
+		expect(isRetryableError(new Error("Upstream HTTP/2 stream failed"))).toBe(true);
+		// 时间线错误卡片上带着 "Error: " 显示前缀的同一句话。
+		expect(isRetryableError(new Error("Error: Upstream HTTP/2 stream failed"))).toBe(true);
+		// 不带斜杠的写法同样收录。
+		expect(isRetryableError(new Error("upstream http2 stream failed"))).toBe(true);
+		// 连接级瞬断与状态码无关：即使错误带 4xx 也仍应重试。
+		expect(isRetryableError({ status: 400, message: "Upstream HTTP/2 stream failed" })).toBe(true);
+		// 硬配额文本优先于这类连接信号，不会被同一句话带成可重试。
+		expect(
+			isRetryableError({
+				status: 400,
+				message: "Upstream HTTP/2 stream failed: insufficient_quota",
+			}),
+		).toBe(false);
+	});
+
 	test("does not retry plain 429 errors without retry/load keywords", () => {
 		expect(
 			isRetryableError({ status: 429, message: "Provider API error 429: billing failed" }),
@@ -493,6 +512,18 @@ describe("unified invalidState classification", () => {
 				statusCode,
 			});
 		}
+	});
+
+	test("classifies HTTP/2 stream failures as transient", () => {
+		// 流内 api_error 事件本身不带状态码，只能靠消息文本识别连接级瞬断。
+		expect(classifyInvalidState("api_error", "Upstream HTTP/2 stream failed")).toMatchObject({
+			category: "transient",
+			retryable: true,
+		});
+		// 硬配额文本仍然优先于这类连接信号。
+		expect(
+			classifyInvalidState("api_error", "Upstream HTTP/2 stream failed: insufficient_quota"),
+		).toMatchObject({ category: "non_retryable", retryable: false });
 	});
 
 	test("prioritizes structured retry signals over broad refusal-like text", () => {

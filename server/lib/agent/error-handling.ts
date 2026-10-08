@@ -77,6 +77,11 @@ const RETRYABLE_PATTERNS = [
 	"network error",
 	"stream_read_error",
 	"stream read error",
+	// HTTP/2 流在响应中途被上游或中转掐断（"Upstream HTTP/2 stream failed" 这类
+	// 文本，网关常原样透传）。它是连接级瞬断而非请求被拒，与 stream_read_error
+	// 同属一类可重试信号；不带斜杠的 http2 写法一并收录。
+	"http/2 stream failed",
+	"http2 stream failed",
 	"unable to connect",
 	"the operation timed out",
 	// A TLS handshake that failed without an attributable certificate defect —
