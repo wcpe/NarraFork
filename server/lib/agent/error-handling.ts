@@ -218,7 +218,8 @@ const CONTEXT_OVERFLOW_PATTERNS = [
 	"exceeds the maximum number of tokens",
 	"input token count exceeds",
 	"maximum number of tokens allowed",
-	// Confirmed upstream wording; a generic “内容过长” may refer to output or payload size.
+	// 中文网关（本仓库实测的中继）会直接本地化报错，只靠英文模式会整条漏判。
+	// 只取这一句完整表述：单说“内容过长”会连输出或载荷超限的普通错误一起判成溢出。
 	"请求提示词超出模型上限",
 ];
 
