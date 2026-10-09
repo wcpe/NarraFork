@@ -93,8 +93,19 @@ function seedWorkspace(id: string, tree = "{}"): void {
 		.run();
 }
 
-function seedNarrator(id: string): void {
-	db.insert(narrators).values({ id, title: id, createdAt: NOW_ISO, updatedAt: NOW_ISO }).run();
+/**
+ * A narrator owned by the fixture user.
+ *
+ * The owner is not decoration: a narrator panel is gated on READ access to the
+ * narrator, and an ownerless row is `visibility = "private"` with no owner and no
+ * grant — nobody may read it, so an add naming one is refused. Ownership is also
+ * the realistic shape (a narrator is created by a user), which is why the fixture
+ * sets it rather than the ACL being loosened for the test.
+ */
+function seedNarrator(id: string, ownerUserId: string | null = USER): void {
+	db.insert(narrators)
+		.values({ id, title: id, ownerUserId, createdAt: NOW_ISO, updatedAt: NOW_ISO })
+		.run();
 }
 
 /** A sidebar tab for a narrator, optionally already grouped under a workspace. */

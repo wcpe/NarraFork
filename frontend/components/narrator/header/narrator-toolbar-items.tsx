@@ -141,6 +141,13 @@ const TOOLBAR_ITEM_DETAILS: Record<NarratorToolbarId, Omit<NarratorToolbarItemDe
 		icon: IconSearch,
 		hosts: ["dock", "drawer"],
 	},
+	context: {
+		labelKey: "contextComposition.detail.title",
+		icon: IconGauge,
+		// Dock-only: the list needs width for previews and keeps its scroll position
+		// while the reader jumps through the transcript.
+		hosts: ["dock"],
+	},
 	browser: {
 		labelKey: "browser.title",
 		icon: IconWorldWww,

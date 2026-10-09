@@ -23,6 +23,7 @@ import { OutlineDockPanel } from "../dock/OutlineDockPanel";
 import {
 	BrowserDockPanel as BrowserToolAdapter,
 	CommunicationDockPanel as CommunicationToolAdapter,
+	ContextDockPanel as ContextToolAdapter,
 	DetailsDockPanel as DetailsToolAdapter,
 	FileTreeDockPanel as FileTreeToolAdapter,
 	FileDockPanel as FileViewerAdapter,
@@ -233,6 +234,9 @@ function NarratorToolDockPanel(props: IDockviewPanelProps<NarratorToolPanelParam
 			break;
 		case "search":
 			inner = <SearchToolAdapter {...toolProps} />;
+			break;
+		case "context":
+			inner = <ContextToolAdapter {...toolProps} />;
 			break;
 		case "userchat":
 			inner = <UserChatToolAdapter {...toolProps} />;

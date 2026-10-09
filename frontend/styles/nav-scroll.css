@@ -1,0 +1,26 @@
+/*
+ * 侧边栏最近标签列表的滚动容器：隐藏滚动条，但保留滚动能力。
+ *
+ * 为什么不做全局隐藏：全局 `::-webkit-scrollbar { display: none }` 会连带去掉聊天区
+ * （ContentScrollbars / AutoFollowScroll）与终端、代码块的滚动条——那些地方滚动条是
+ * 判断"还有更多内容"和拖拽位置的必要线索。这里只挂在叙述者列表的局部类名上。
+ *
+ * 隐藏的只是**滚动条外观**，`overflow: auto` 仍在元素上（内联样式），因此不改变：
+ *  - 触屏惯性滚动与 `touch-action` 行为；
+ *  - 键盘 Tab/方向键导致的滚动（浏览器按需滚动被聚焦元素）；
+ *  - @dnd-kit 的自动滚动（它读 scrollTop/scrollHeight 并程序化赋值，与滚动条无关）。
+ *
+ * `scrollbar-width: none` 覆盖 Firefox 与新版 Chromium 的标准属性，
+ * `::-webkit-scrollbar` 覆盖 WebKit/Safari 与旧 Chromium，两者缺一不可。
+ */
+
+.navScroll {
+	scrollbar-width: none;
+	-ms-overflow-style: none;
+}
+
+.navScroll::-webkit-scrollbar {
+	display: none;
+	width: 0;
+	height: 0;
+}

@@ -29,6 +29,9 @@ import { isToolEditReference, type ToolEditReference } from "../tool-call/tool-e
  * - `chat`     — the primary narrator panel (a cluster's protagonist).
  * - `terminal` — a terminal; narrator-bound in the dock, config-bound in a workspace.
  * - `details` / `spec` / `git` / `browser` / `tasks` / `search` — singleton narrator resources.
+ * - `search`   — full-text search over this narrator's own history.
+ * - `context`  — the context window viewer's detail list: which messages and tools
+ *   occupy the window, with previews and jump-to-message.
  * - `userchat` — the human discussion room beside this narrator (people talking to
  *   each other; its content never enters the narrator's context unless someone
  *   forwards it explicitly).
@@ -56,6 +59,7 @@ export type PanelKind =
 	| "browser"
 	| "tasks"
 	| "search"
+	| "context"
 	| "userchat"
 	| "appearance"
 	| "timeline"
@@ -337,6 +341,7 @@ export const PANEL_COMPONENT: Record<PanelKind, string> = {
 	browser: "browser",
 	tasks: "tasks",
 	search: "search",
+	context: "context",
 	userchat: "userchat",
 	appearance: "appearance",
 	timeline: "timeline",
@@ -371,6 +376,7 @@ export const PANEL_DEFAULT_TITLE: Record<PanelKind, string> = {
 	browser: "Browser",
 	tasks: "Tasks",
 	search: "Search",
+	context: "Context",
 	userchat: "Discussion",
 	appearance: "Appearance",
 	timeline: "Timeline",

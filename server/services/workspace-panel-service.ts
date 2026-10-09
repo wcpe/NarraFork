@@ -40,11 +40,12 @@ import {
 } from "@shared/workspace-panels";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { db } from "../db";
-import { userRecentTabs, workspacePanels, workspaces } from "../db/schema";
+import { narrators, userRecentTabs, users, workspacePanels, workspaces } from "../db/schema";
 import { AppError, NotFoundError, ValidationError } from "../lib/errors";
 import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
 import { broadcastToUser } from "../websocket/narrator-ws";
+import { assertNarratorAccess, NARRATOR_ACL_COLUMNS, type NarratorPrincipal } from "./narrator-acl";
 import { workspaceTitleInputsChanged } from "./workspace-title";
 
 type WorkspacePanelRow = typeof workspacePanels.$inferSelect;
@@ -158,6 +159,49 @@ async function requireOwnedWorkspace(userId: string, workspaceId: string) {
 	if (!workspace) throw new NotFoundError("Workspace", workspaceId);
 	return workspace;
 }
+
+/**
+ * The principal for a user id, reading the LIVE role.
+ *
+ * The role is not taken from the caller's token: a demoted admin must stop passing
+ * admin-only checks immediately, and an upgrade must not require a re-login. One
+ * `role` column read, matching how the other service-layer access checks resolve
+ * their principal (`chat-service`, `narrator-peer`).
+ */
+async function panelPrincipal(userId: string): Promise<NarratorPrincipal> {
+	const user = await db.query.users.findFirst({
+		where: eq(users.id, userId),
+		columns: { role: true },
+	});
+	return { userId, isAdmin: user?.role === "admin" };
+}
+
+/**
+ * A workspace may only contain narrators the owner can READ.
+ *
+ * Ownership of the workspace is not enough: a narrator panel renders that session's
+ * timeline and drives its lifecycle from inside the workspace surface, so adding one
+ * the caller cannot read would put someone else's private work on screen. The
+ * workspace routes are owner-scoped, but nothing tied the two facts together — an
+ * id was accepted because the WORKSPACE belonged to the caller, whoever the narrator
+ * belonged to.
+ *
+ * Deliberately a narrow ACL row rather than `loadNarratorForAccess`: the whole
+ * narrator row is not needed to decide access, and loading it here would put the
+ * heaviest columns of the table on a hot path (see `NARRATOR_ACL_COLUMNS`).
+ * `assertNarratorAccess` throws `NotFoundError` for a missing narrator and for one
+ * that is not accessible, so an id cannot be probed and the caller's 404 handler
+ * needs no second case.
+ */
+async function assertNarratorReadable(userId: string, narratorId: string): Promise<void> {
+	const row = await db.query.narrators.findFirst({
+		where: eq(narrators.id, narratorId),
+		columns: NARRATOR_ACL_COLUMNS,
+	});
+	if (!row) throw new NotFoundError("Narrator", narratorId);
+	await assertNarratorAccess(row, await panelPrincipal(userId), "read");
+}
+
 
 function readPanelRows(workspaceId: string): WorkspacePanelRow[] {
 	return db
@@ -439,6 +483,7 @@ export async function addWorkspacePanel(
 	input: WorkspacePanelInput,
 ): Promise<{ panel: WorkspacePanel; created: boolean }> {
 	await requireOwnedWorkspace(userId, workspaceId);
+	if (input.kind === "narrator") await assertNarratorReadable(userId, input.narratorId);
 	// Ensure membership exists before adding to it, so the first panel added to a
 	// legacy workspace does not become its ONLY panel.
 	const existingPanels = await listWorkspacePanels(userId, workspaceId);

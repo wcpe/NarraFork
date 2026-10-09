@@ -122,6 +122,11 @@ const AppearancePanel = lazy(() =>
 const NarratorSearchPanel = lazy(() =>
 	import("../NarratorSearchPanel").then((m) => ({ default: m.NarratorSearchPanel })),
 );
+const ContextCompositionDetailPanel = lazy(() =>
+	import("../context-management/ContextCompositionDetailPanel").then((m) => ({
+		default: m.ContextCompositionDetailPanel,
+	})),
+);
 const NarratorUserChatPanel = lazy(() =>
 	import("../../chat/NarratorUserChatPanel").then((m) => ({ default: m.NarratorUserChatPanel })),
 );
@@ -816,6 +821,33 @@ export function SearchDockPanel(props: IDockviewPanelProps<NarratorBoundPanelPar
 		>
 			<LazyPanelBoundary>
 				<NarratorSearchPanel narratorId={narratorId} />
+			</LazyPanelBoundary>
+		</ToolPanelShell>
+	);
+}
+
+// ── Context window detail list ──
+export function ContextDockPanel(props: IDockviewPanelProps<NarratorBoundPanelParams>) {
+	const { t } = useTranslation("narrator");
+	const dock = useNarratorDockContext();
+	// Live context is the source of truth (see ChatDockPanel note).
+	const narratorId = dock?.narratorId ?? props.params.narratorId;
+
+	useLayoutEffect(() => {
+		const title = t("contextComposition.detail.title");
+		if (title && title !== props.api.title) props.api.setTitle(title);
+	}, [t, props.api]);
+
+	return (
+		<ToolPanelShell
+			title={t("contextComposition.detail.title")}
+			icon={<IconGauge size={16} color="var(--mantine-color-dimmed)" />}
+			props={props}
+			subjectId="__context__"
+			detachKind="context"
+		>
+			<LazyPanelBoundary>
+				<ContextCompositionDetailPanel narratorId={narratorId} />
 			</LazyPanelBoundary>
 		</ToolPanelShell>
 	);
@@ -1525,6 +1557,7 @@ export const narratorDockComponents: Record<
 	browser: BrowserDockPanel,
 	tasks: TasksDockPanel,
 	search: SearchDockPanel,
+	context: ContextDockPanel,
 	userchat: UserChatDockPanel,
 	appearance: AppearanceDockPanel,
 	timeline: TimelineDockPanel,

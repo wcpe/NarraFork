@@ -395,6 +395,7 @@ import {
 import { queueLiveCompactModel } from "../services/narrator-compact";
 import { readCommittedComposerDocument } from "../services/narrator-composer-document";
 import { getNarratorContextComposition } from "../services/narrator-context-composition";
+import { getNarratorContextDetail } from "../services/narrator-context-detail";
 import {
 	getNarratorDraft,
 	getNarratorIdsWithDraft,
@@ -1323,6 +1324,23 @@ narratorRoutes.route("/:id/request-recordings", requestRecordingRoutes);
 // The /:id/* middleware above enforces requireNarratorAccess(..., "read").
 narratorRoutes.get("/:id/context-composition", async (c) => {
 	return c.json(await getNarratorContextComposition(c.req.param("id"), c.req.raw.signal));
+});
+
+/**
+ * The entries behind one context category, for the viewer's detail list.
+ *
+ * Reading is deliberately per-category rather than "everything at once": a session can
+ * hold tens of thousands of messages, and the caller only ever expands one category.
+ */
+narratorRoutes.get("/:id/context-detail", async (c) => {
+	return c.json(
+		await getNarratorContextDetail(
+			c.req.param("id"),
+			c.req.query("category") ?? "",
+			c.req.query("cursor"),
+			c.req.raw.signal,
+		),
+	);
 });
 
 /**
