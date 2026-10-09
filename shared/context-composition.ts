@@ -66,3 +66,58 @@ export function emptyContextComposition(pending = false): ContextComposition {
 		pending,
 	};
 }
+
+/**
+ * One row in the context viewer's detail list: the specific message or tool call
+ * that contributed characters to a category.
+ *
+ * `messageId` is null when the source could not be identified — the request-pinned
+ * classification walks the wire body and has no message identity, and tool-definition
+ * rows have no single owning message at all. A null id means "nothing to jump to",
+ * never "jump to the nearest thing".
+ */
+export interface ContextDetailRow {
+	/** Stable within a response; the client's React key. */
+	key: string;
+	category: ContextCategory;
+	chars: number;
+	messageId: string | null;
+	/** Present for tool rows; the tool's model-facing name. */
+	toolName?: string;
+	/** Bounded preview of the model-visible text. Absent when there is no text to show. */
+	preview?: string;
+	/** Whether `preview` was cut short by the response budget. */
+	previewTruncated?: boolean;
+}
+
+/**
+ * Why the rows look the way they do. The viewer must not present an approximation as
+ * if it were a per-message measurement, so the reason travels with the data.
+ */
+export type ContextDetailSource =
+	/** Per-message history projection; rows carry real message ids and can be jumped to. */
+	| "history"
+	/** Request-pinned classification; contiguous segments only, no message identity. */
+	| "request"
+	/** Read from the live session's in-memory report. */
+	| "runtime"
+	/** Nothing to show: no classification yet, or no live session for runtime-only data. */
+	| "unavailable";
+
+export interface ContextDetailPage {
+	category: ContextCategory;
+	source: ContextDetailSource;
+	rows: ContextDetailRow[];
+	nextCursor: string | null;
+	/**
+	 * The page stopped at a row or scan ceiling, so `nextCursor` is set even though the
+	 * category continues past what is shown.
+	 */
+	truncated: boolean;
+	/**
+	 * Per-row character counts are not available; only the aggregate on the bar is
+	 * meaningful. Set for sources whose segments carry no message identity to attribute
+	 * characters to.
+	 */
+	aggregateOnly: boolean;
+}

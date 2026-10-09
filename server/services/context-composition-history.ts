@@ -138,6 +138,16 @@ type Options = TopLevelPlacement & {
 	check: () => void;
 	messageIds?: readonly string[];
 	afterSeq?: number;
+	/**
+	 * Attach `toolUseId` to tool segments.
+	 *
+	 * Off by default, and that default is load-bearing: the character cache consumes
+	 * these segments purely as numbers, and several invariants assert its output carries
+	 * no tool identity (a marker is a write-time thing, and counts on the tool row are
+	 * canonical). Only the detail viewer opts in, because attributing a contribution to a
+	 * specific tool is the entire reason it exists.
+	 */
+	markers?: boolean;
 };
 type HistoryRow = {
 	seq: number;
@@ -290,6 +300,7 @@ async function projectRow(
 	fallback: boolean,
 	slice: ReturnType<typeof timeSlice>,
 	check: () => void,
+	markers: boolean,
 ): Promise<ContextSegment[]> {
 	const metadata = readContextSegments(row.stats);
 	const segments: ContextSegment[] = [];
@@ -336,7 +347,11 @@ async function projectRow(
 					placed.add(segment.toolUseId);
 					const tool = markerTools?.get(segment.toolUseId);
 					if (tool && tool.inputChars > 0)
-						segments.push({ category: "toolCall", chars: safeCharacters(tool.inputChars) });
+						segments.push({
+							category: "toolCall",
+							chars: safeCharacters(tool.inputChars),
+							...(markers ? { toolUseId: segment.toolUseId } : {}),
+						});
 				}
 			} else if (segment.category !== "toolResult") segments.push(segment);
 			const pending = slice();
@@ -346,9 +361,17 @@ async function projectRow(
 	const results: ContextSegment[] = [];
 	const append = (tool: NumericTool) => {
 		if (!placed.has(tool.toolUseId) && tool.inputChars > 0)
-			segments.push({ category: "toolCall", chars: safeCharacters(tool.inputChars) });
+			segments.push({
+				category: "toolCall",
+				chars: safeCharacters(tool.inputChars),
+				...(markers ? { toolUseId: tool.toolUseId } : {}),
+			});
 		if (tool.outputChars > 0)
-			results.push({ category: "toolResult", chars: safeCharacters(tool.outputChars) });
+			results.push({
+				category: "toolResult",
+				chars: safeCharacters(tool.outputChars),
+				...(markers ? { toolUseId: tool.toolUseId } : {}),
+			});
 	};
 	if (fallback) {
 		for await (const tool of streamMessageTools(query, row.id, check, slice)) append(tool);
@@ -366,8 +389,6 @@ async function projectRow(
 	}
 	return segments;
 }
-
-/** Numeric-only full or targeted refs projection; empty entries invalidate old contributions. */
 export async function* readContextHistoryEntries(
 	source: Database | ContextQuery,
 	narratorId: string,
@@ -412,7 +433,15 @@ export async function* readContextHistoryEntries(
 		for (const row of rows) {
 			const segments =
 				row.seq > boundary && visible(row, placement)
-					? await projectRow(query, row, tools?.get(row.id), tools === null, slice, check)
+					? await projectRow(
+							query,
+							row,
+							tools?.get(row.id),
+							tools === null,
+							slice,
+							check,
+							options.markers === true,
+						)
 					: [];
 			yield { messageId: row.id, seq: row.seq, segments };
 			const pending = slice();

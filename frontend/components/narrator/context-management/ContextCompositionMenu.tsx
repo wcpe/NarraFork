@@ -188,11 +188,18 @@ export function ContextCompositionPanel({
 	narratorId,
 	totalTokens,
 	snapshot,
+	onOpenDetail,
 }: {
 	opened: boolean;
 	narratorId: string;
 	totalTokens?: number | null;
 	snapshot?: ContextUsageSnapshot | null;
+	/**
+	 * Opens the dock's context detail panel. Absent when this surface has no dock to
+	 * host it (e.g. a workspace preview), in which case no entry point is rendered
+	 * rather than a button that does nothing.
+	 */
+	onOpenDetail?: () => void;
 }) {
 	const { t } = useTranslation("narrator");
 	const qc = useQueryClient();
@@ -214,6 +221,16 @@ export function ContextCompositionPanel({
 					{t("contextComposition.title")}
 				</Text>
 				{query.isFetching && <Loader size="xs" aria-label={t("contextComposition.loading")} />}
+				{onOpenDetail && (
+					<Button
+						size="compact-xs"
+						variant="subtle"
+						data-testid="context-composition-open-detail"
+						onClick={onOpenDetail}
+					>
+						{t("contextComposition.detail.title")}
+					</Button>
+				)}
 				<Button
 					size="compact-xs"
 					variant="subtle"
@@ -253,12 +270,15 @@ export function ContextCompositionMenu({
 	snapshot,
 	target,
 	children,
+	onOpenDetail,
 }: {
 	narratorId: string;
 	totalTokens?: number | null;
 	snapshot?: ContextUsageSnapshot | null;
 	target: ReactNode;
 	children?: ReactNode;
+	/** See `ContextCompositionPanel`; omitted on surfaces with no dock to host it. */
+	onOpenDetail?: () => void;
 }) {
 	const [opened, setOpened] = useState(false);
 	return (
@@ -279,6 +299,7 @@ export function ContextCompositionMenu({
 							narratorId={narratorId}
 							totalTokens={totalTokens}
 							snapshot={snapshot}
+							onOpenDetail={onOpenDetail}
 						/>
 					</Box>
 				)}
