@@ -35,6 +35,7 @@ import {
 	normalizeBooleanOverride,
 	resolveBooleanOverride,
 } from "../boolean-override";
+import { measureSerializedCharacters } from "../context-characters";
 import { matchContextComposition, validInputCharacters } from "../context-usage-snapshot";
 import { logger } from "../logger";
 import { withModelMetadataSnapshotIterator } from "../model-catalog";
@@ -59,14 +60,27 @@ import {
 	matchesSearchExecutionScope,
 	SearchExecutionBudgetExceededError,
 } from "../search/execution-scope";
-import { shouldUseNativeSearch } from "../search/native";
-import { getModelContextWindow, settings, usesStatefulModel } from "../settings";
+import { shouldUseNativeSearch, usesSideRequestNativeSearch } from "../search/native";
+import { hasUsableFunctionSearchChannelFor } from "../search/router";
+import {
+	getModelContextWindow,
+	getModelMaxCompletionTokens,
+	settings,
+	usesStatefulModel,
+} from "../settings";
 import { sideCarBodyWithText } from "../sidecar-templates";
 import { StreamStaleError } from "../stream-timeout";
 import { buildUsageDataFromSnapshot } from "../usage-tracking";
 import { abortableSleep } from "./abortable-sleep";
 import { analyzeShellCommand } from "./bash-analyze";
 import { CODEX_REBUILD_HISTORY_RETRY_CODE, isCodexRebuildHistoryRetryError } from "./codex-errors";
+import { createContextCalibrationProbe } from "./context-calibration";
+import {
+	estimatePayloadTokens,
+	evaluateContextPreflight,
+	formatContextPreflightMessage,
+	isContextPreflightEnabled,
+} from "./context-preflight";
 import { diagnosticsFromError, normalizeApiRequestDiagnostics } from "./error-diagnostics";
 import {
 	classifyInvalidState,
@@ -600,6 +614,15 @@ function isProviderActivityEvent(parsed: ParsedStreamEvent): boolean {
 // Named for the legacy todo reminder it replaced; still the spec-reminder interval.
 export const TODO_REMINDER_TOOL_INTERVAL = 15;
 const DEFAULT_SILENT_TOOL_CALL_THRESHOLD = 50;
+
+/**
+ * Upper bound on the per-tool character breakdown reported to the host.
+ *
+ * The list is display-only telemetry for the context viewer; a pathologically large
+ * registry must not be able to grow a session's retained memory without limit. 64 is
+ * comfortably above the ~30 tools a real session carries.
+ */
+const MAX_REPORTED_TOOL_DEFINITIONS = 64;
 
 const RELAXED_PLAN_READ_ONLY_TOOLS = new Set([
 	"Read",
@@ -3211,15 +3234,43 @@ async function* agentLoopInMetadataSnapshot(
 
 	async function reportToolsCharacters(formattedTools: unknown): Promise<void> {
 		if (!config.onToolsCharacters) return;
+		let counts: Awaited<ReturnType<typeof countInputCharacters>> = null;
 		try {
-			const counts = await countInputCharacters({ tools: formattedTools }, config.signal);
-			if (counts) await config.onToolsCharacters(counts.toolsChars);
+			counts = await countInputCharacters({ tools: formattedTools }, config.signal);
 		} catch (error) {
 			logger.warn("Failed to store context tool characters", {
 				narratorId: config.narratorId,
 				error: String(error),
 			});
+			return;
 		}
+		if (!counts) return;
+		// Per-tool sizes are measured separately and do NOT sum to `toolsChars`: the total
+		// walks the provider-formatted wrapper (name/description/input_schema plus any
+		// protocol fields), while each entry below measures the definition body alone.
+		// The viewer labels them as definition sizes for that reason.
+		//
+		// Measured in its own try/catch: an unmeasurable tool must not cost the host the
+		// total, which is the number the context viewer's bar depends on.
+		let definitions: Array<{ name: string; chars: number }> | undefined;
+		try {
+			definitions = Array.isArray(formattedTools)
+				? formattedTools
+						.flatMap((tool) =>
+							tool && typeof tool === "object" && typeof tool.name === "string"
+								? [{ name: tool.name, chars: measureSerializedCharacters(tool) }]
+								: [],
+						)
+						.sort((a, b) => b.chars - a.chars)
+						.slice(0, MAX_REPORTED_TOOL_DEFINITIONS)
+				: undefined;
+		} catch (error) {
+			logger.warn("Failed to break down context tool characters per tool", {
+				narratorId: config.narratorId,
+				error: String(error),
+			});
+		}
+		await config.onToolsCharacters(counts.toolsChars, definitions);
 	}
 
 	/**
@@ -4404,6 +4455,9 @@ async function* agentLoopInMetadataSnapshot(
 			let requestRawContextWindow: number | undefined;
 			let inputCharacters: ContextInputCharacters | null = null;
 			let inputComposition: ContextCharCache | null = null;
+			// 按模型校准"字符→token"比值的采样探针：一次 loop 调用一个，天然隔离并发叙述者；
+			// 同一调用内 attempt 串行，所以"发送前 begin → 结束 flush"能可靠配对同一次请求。
+			const contextCalibrationProbe = createContextCalibrationProbe();
 			let contextSnapshot: ContextUsageSnapshot | undefined;
 			function snapshotContext(
 				source: ContextUsageSnapshot["source"],
@@ -4610,6 +4664,9 @@ async function* agentLoopInMetadataSnapshot(
 				// throttled background `/usage` refresh so the status bar catches up.
 				// Fire-and-forget; a no-op for every other provider.
 				noteOpencodeUsageActivity(effectiveProvider);
+				// 本轮请求（成功、失败、中断都算）到此为止：只有拿到 usage 的轮次才会留下校准样本，
+				// 没有 usage 的失败请求直接丢弃，绝不污染某模型的实测比。
+				contextCalibrationProbe.flush();
 				if (!requestStarted) {
 					requestDump?.finish({
 						error: errorMessage,
@@ -5435,6 +5492,39 @@ async function* agentLoopInMetadataSnapshot(
 					});
 					const toolSnapshot = requestToolSnapshots.get(config);
 					if (toolSnapshot) requestToolSnapshots.set(toolConfig, toolSnapshot);
+					// 发送前上下文预检：请求此刻已完全组装（content/history/tools 都是最终形态），
+					// 但还没交给 provider。估算就确定装不下的请求不发，直接产出
+					// context_length_exceeded，让既有的溢出恢复链（紧急压缩 + retry_compacted）接管。
+					// 放在 search 作用域检查之前：一个根本不发出去的请求不该消耗搜索执行轮次。
+					if (isContextPreflightEnabled()) {
+						const verdict = evaluateContextPreflight({
+							contextWindow:
+								requestRawContextWindow ?? getModelContextWindow(effectiveModel, effectiveProvider),
+							maxOutputTokens: getModelMaxCompletionTokens(effectiveModel, effectiveProvider),
+							// 传模型名：该模型有实测比值时按它换算字符→token，否则回退全局系数。
+							estimate: estimatePayloadTokens(
+								[content, questionInput.history, questionInput.toolResults, tools],
+								{ model: effectiveModel },
+							),
+						});
+						if (verdict.exceeded) {
+							const message = formatContextPreflightMessage(verdict, {
+								provider: effectiveProvider,
+								model: effectiveModel,
+							});
+							logger.warn("Context preflight blocked an oversized request before sending", {
+								narratorId: config.narratorId,
+								provider: effectiveProvider,
+								model: effectiveModel,
+								estimatedTokens: verdict.estimatedTokens,
+								usableTokens: verdict.usableTokens,
+								contextWindow: verdict.contextWindow,
+								partial: verdict.partial,
+							});
+							yield { type: "context_length_exceeded", message };
+							return;
+						}
+					}
 					if (searchScope) {
 						if (!matchesSearchExecutionScope(effectiveProvider, effectiveModel)) {
 							yield {
@@ -5481,6 +5571,12 @@ async function* agentLoopInMetadataSnapshot(
 						},
 						onInputCharacters: async (counts) => {
 							inputCharacters = validInputCharacters(counts);
+							// 校准采样：记下这一轮 wire 的字符数，等本轮的 promptTokens 到达后配对。
+							contextCalibrationProbe.begin(
+								effectiveProvider,
+								effectiveModel,
+								inputCharacters?.totalChars ?? null,
+							);
 							try {
 								inputComposition =
 									(await config.freezeContextComposition?.(
@@ -6122,6 +6218,8 @@ async function* agentLoopInMetadataSnapshot(
 						// Billing updates can be output-only; occupancy still requires a real prompt.
 						if (parsed.usage) {
 							receivedUsage = true;
+							// 校准配对：本轮请求的 promptTokens（同一轮可能上报多次，探针取最大值）。
+							contextCalibrationProbe.observe(parsed.usage.promptTokens);
 							const previousUsage = requestUsage as ApiRequestEndEvent["usage"];
 							const zeroPlaceholder =
 								parsed.usage.promptTokens === 0 &&

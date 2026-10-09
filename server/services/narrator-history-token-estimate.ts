@@ -37,10 +37,16 @@ export interface NarratorHistoryTokenEstimate {
  * prompt injection path as the main agent loop, then applies the existing
  * lightweight token estimator. It is a temporary display value until the next
  * provider response returns real usage.
+ *
+ * `modelOverride`（已解析的具体模型，例如会话刚切到的 `active.model`）用于"按另
+ * 一个模型重算"：切模型的瞬间库里的行可能已经换成新值，但这一次要看的是新模型的
+ * 窗口下同一份历史是否还装得下。省略时沿用叙述者行上的模型（含 `__parent__`
+ * 跟随解析）。
  */
 export async function estimateNarratorBuildHistoryTokens(
 	narratorId: string,
 	locale: Locale,
+	modelOverride?: string,
 	options: { signal?: AbortSignal; deadline?: number } = {},
 ): Promise<NarratorHistoryTokenEstimate | null> {
 	const deadline = Math.min(options.deadline ?? Number.POSITIVE_INFINITY, Date.now() + 10_000);
@@ -60,8 +66,10 @@ export async function estimateNarratorBuildHistoryTokens(
 			: message,
 	);
 
-	const effectiveModel =
-		narrator.model === FOLLOW_PARENT_MODEL
+	const requestedOverride = modelOverride?.trim();
+	const effectiveModel = requestedOverride
+		? resolveEffectiveModel(requestedOverride, resolveProvider(requestedOverride))
+		: narrator.model === FOLLOW_PARENT_MODEL
 			? (
 					await resolveSubagentModelForRun(narrator, narrator.ownerUserId, undefined, {
 						signal: options.signal,

@@ -312,6 +312,22 @@
 	"asyncQuestionAnswerEvent": "Answered historical question {{id}}",
 	"asyncQuestionSupplementEvent": "Supplemented historical question {{id}}",
 	"contextComposition": {
+		"detail": {
+			"title": "Context detail",
+			"refresh": "Refresh",
+			"loading": "Loading",
+			"error": "Load failed",
+			"retry": "Retry",
+			"loadMore": "Load more",
+			"rowChars": "{{chars}} characters · {{percent}}%",
+			"rowCount": "{{count}} entries · {{chars}} characters",
+			"empty": "No entries in this category.",
+			"jumpToMessage": "Jump to this message",
+			"jumpUnavailable": "No conversation panel is available to jump to.",
+			"needsLiveSession": "System rules and tool definitions can only be shown while the session is running: they are read live per request and never stored, so after the session ends the number remains but its content cannot be recovered.",
+			"runtimeNotice": "The actual content at this session's most recent request, from the same read that produced the number beside it.",
+			"requestNotice": "This classification comes from walking the most recent request's input. It has contiguous segments but no message identity, so it cannot be listed entry by entry."
+		},
 		"title": "Context window viewer",
 		"order": "Display order",
 		"byCategory": "Categories",

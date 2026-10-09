@@ -49,6 +49,11 @@ export interface ActiveNarrator {
 	_modelRefreshVersion?: number;
 	_modelRefreshPending?: Promise<void>;
 	_modelRefreshError?: unknown;
+	/**
+	 * 切模型后按新模型重估上下文占用的收尾（只用于告警，不阻塞切换）。
+	 * 保留最后一次的 Promise：测试与诊断可以 await 它，确认告警已经落定。
+	 */
+	_contextSwitchGuardPending?: Promise<void>;
 	/** Fixed effort mandated by the inherited model's selected pool entry. */
 	_inheritedReasoningEffort?: ReasoningEffort;
 	/** The followed source's own override; ranks below this session's override. */
@@ -165,6 +170,17 @@ export interface ActiveNarrator {
 	_skillScopeKey?: string | null;
 	/** Optional tools enabled for this session (tool names, e.g. "Terminal") */
 	_enabledOptionalTools: Set<string>;
+	/**
+	 * 最近一次 pass 实际生效的完整系统提示词，供上下文窗口查看器展示「系统规则」明细。
+	 *
+	 * 只存在于内存：会话结束即释放，数字仍留在 `narrators.context_system_chars`。
+	 * 写入点必须与 `countRuntimeSystemCharacters` 同一时刻，否则文本与旁边那个
+	 * 数字可能来自不同 pass。刻意不做"按需重建"——重建会受设备在线状态、计划文件
+	 * 字节数、磁盘上 AGENTS.md 影响，给出与数字矛盾的内容比不给更糟。
+	 */
+	_contextSystemPrompt?: string;
+	/** 与 `_contextSystemPrompt` 同一次上报的工具定义字符数明细（已按字符数降序）。 */
+	_contextToolDefinitions?: Array<{ name: string; chars: number }>;
 	/** Tools disabled by narrator custom traits. */
 	_disabledTools: Set<string>;
 	/** Skills blocked by narrator custom traits (`all` hides the Skill tool). */

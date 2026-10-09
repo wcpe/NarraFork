@@ -312,6 +312,22 @@
 	"asyncQuestionAnswerEvent": "回答了历史问题 {{id}}",
 	"asyncQuestionSupplementEvent": "补充了历史问题 {{id}}",
 	"contextComposition": {
+		"detail": {
+			"title": "上下文明细",
+			"refresh": "刷新",
+			"loading": "加载中",
+			"error": "加载失败",
+			"retry": "重试",
+			"loadMore": "加载更多",
+			"rowChars": "{{chars}} 字符 · {{percent}}%",
+			"rowCount": "{{count}} 条 · 共 {{chars}} 字符",
+			"empty": "该分类暂无条目。",
+			"jumpToMessage": "跳转到这条消息",
+			"jumpUnavailable": "当前没有可用的会话面板，无法跳转。",
+			"needsLiveSession": "系统规则与工具定义只在会话进行中可查看：它们随请求实时读取，不落库，会话结束后数字仍在但内容不可再取得。",
+			"runtimeNotice": "来自该会话最近一次请求时的实际内容，与旁边那个数字同源。",
+			"requestNotice": "这一份分类来自最近一次请求的输入遍历，只有连续段、没有消息身份，因此无法逐条列出。"
+		},
 		"title": "上下文窗口查看器",
 		"order": "展示顺序",
 		"byCategory": "分类",
