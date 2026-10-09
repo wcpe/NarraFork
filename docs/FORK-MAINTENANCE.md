@@ -394,17 +394,37 @@ bun scripts/release.ts 0.8.3-wcpe.2 --target=github --upload-only
 
 **CI 与本地发布的产出完全一致**（`docs/RELEASE.md` 有完整资产约定）。启用 CI 后本地不必再跑构建上传，但本地构建仍可用于验证；`bun scripts/release.ts <版本> --dry-run` 可在推送前确认一切就绪。
 
-### SQLite 迁移目录与上游保持一致：不入库
+### SQLite 迁移目录：入库，且以上游的迁移链为基线
 
-`drizzle/` 由 `.gitignore` 整体忽略，与上游完全一致。迁移与 `meta/`（快照、journal）都只在本地生成，不进版本库。
+`drizzle/` 的增量 SQL、`meta/_journal.json` 与逐条快照都进版本库，`.gitignore` 只排除生成过程的临时状态
+（`_generation.lock/`、`_generation_pending.json`、`_generation_validated.json`）。**上游采取同样做法**
+（`drizzle/*` 忽略、`!drizzle/meta/_journal.json`、`!drizzle/meta/*_snapshot.json`），因此这里不是发行版特有的取舍，
+而是跟随上游。
 
-**唯一的前置条件：构建前必须在本机跑过一次 `bun run db:generate`。**
+构建要读 `drizzle/meta/_journal.json` 生成 `embedded-migrations`——把迁移 SQL 嵌进二进制，供运行时建库与升级使用。
+该目录入库后，干净 clone 与 CI 都能直接构建，不必先在本机跑一次 `bun run db:generate`。
 
-构建要读 `drizzle/meta/_journal.json` 生成 `embedded-migrations`——把迁移 SQL 嵌进二进制，供运行时建库与升级使用。缺该目录时 `scripts/build-cross-platform.ts` 会直接报错退出，提示先跑生成命令。
+**本发行版的增量必须接在上游链尾。** 上游维护的是一条连续的增量链
+（`0000_fine_genesis` … `0194_tense_cerise`，共 195 条），本发行版自己的 schema 变更
+（如编排表与只读索引）应作为**该链之后**的新条目生成，编号与快照都顺延：
 
-**因此 `bun run build:cross` 只能在开发机上跑，不能在干净 clone 或 CI 里跑。** `bun run db:generate` 以现有 journal 为基线做增量追加，没有「从零重建」的路径：缺 journal 时 `journalOf(readBounded(…))` 直接抛错，所以干净环境既不能构建、也不能靠生成补上。
+```bash
+bun run db:generate     # 以上游链尾快照为基线，追加一条本发行版的增量
+```
 
-这不是缺陷，而是与上游相同的取舍——上游同样没有构建 CI，它的 `build:cross` 一直只在开发机上运行。本发行版沿用这一前提；需要 CI 构建时应先确认该前提是否需要另行处理，而不是默认它会工作。
+历史教训：本发行版曾在「上游不跟踪 drizzle」的旧假设下另起一套基线文件（`0000_baseline` 等），
+与上游链编号重叠而内容无关，导致 `drizzle-kit` 读到的基线快照与链尾不一致、把既有表误判为新建表并抛出
+交互式重命名询问。**不要另起基线**——上游的链就是唯一基线。
+
+`db:generate` 在无 TTY 的环境（CI、管道）下会因 `drizzle-kit` 要求交互式终端而失败，且经 `bunx` 调用时可能触发
+Windows 上的 `process_title` 断言崩溃。此时改为在真实终端里直接调用本地二进制：
+
+```bash
+bun node_modules/drizzle-kit/bin.cjs generate --config drizzle.config.ts
+```
+
+生成后校验 `drizzle/meta/<新序号>_snapshot.json` 的 `prevId` 等于上一条快照的 `id`（血缘不断链），
+并确认 journal 中的条目与磁盘上的 SQL 一一对应。
 
 ## 补丁纪律
 
