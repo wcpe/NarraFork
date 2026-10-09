@@ -1680,6 +1680,10 @@ export async function runAgentLoopUnlocked(
 			let runtimeSummaryChars = prefixPrompt.summaryChars;
 			const initialSystemChars = (active.systemPrompt?.length ?? 0) - runtimeSummaryChars;
 			await storeRuntimeCharacters({ systemChars: initialSystemChars });
+			// Record the text that produced that number, in the same breath. The context
+			// viewer shows both side by side, so a later read must never pair this pass's
+			// character count with another pass's prompt.
+			active._contextSystemPrompt = active.systemPrompt ?? undefined;
 			active._usedCompactSummary = usedCompactSummary;
 
 			const eventContext: EventHandlerContext = createRuntimeEventContext({
@@ -2108,7 +2112,10 @@ export async function runAgentLoopUnlocked(
 							}
 						: undefined,
 				systemPrompt: active.systemPrompt ?? undefined,
-				onToolsCharacters: (toolsChars) => storeRuntimeCharacters({ toolsChars }),
+				onToolsCharacters: (toolsChars, definitions) => {
+					if (definitions) active._contextToolDefinitions = definitions;
+					return storeRuntimeCharacters({ toolsChars });
+				},
 				freezeContextComposition: (counts, requestId, startedAt, signal) =>
 					freezeNarratorContextComposition(
 						narratorId,

@@ -1058,7 +1058,10 @@ export interface AgentConfig {
 	cwd: string;
 	systemPrompt?: string;
 	/** Host telemetry for the actual provider-formatted tool payload; failures are non-fatal. */
-	onToolsCharacters?: (toolsChars: number) => void | Promise<void>;
+	onToolsCharacters?: (
+		toolsChars: number,
+		definitions?: Array<{ name: string; chars: number }>,
+	) => void | Promise<void>;
 	locale?: string;
 	signal: AbortSignal;
 	/** Resolved by server runtime assembly; DB authorization remains the final authority. */
