@@ -227,7 +227,8 @@ app.use("/api/*", readFanoutHttpMiddleware);
  *     construction, and its desktop origin contains a per-webview random UUID that
  *     cannot be configured ahead of time.
  *  2. The former dev value was `http://localhost:5173`, while this repo's Vite dev
- *     server runs on 41221 (`frontend/vite.config.ts`). That mismatch was invisible
+ *     server runs on 7777 (`frontend/vite.config.ts`; it moved off 7778 precisely
+ *     because that is the SERVER's own default port). That mismatch was invisible
  *     because development is same-origin through Vite's proxy, so the branch had
  *     simply never been exercised — a good illustration of why this decision belongs
  *     in a tested function rather than inline.
