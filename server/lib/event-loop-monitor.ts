@@ -1,5 +1,6 @@
 import { hotTimer } from "./hot-safe";
 import { logger } from "./logger";
+import { snapshotMainThreadTrace } from "./main-thread-trace";
 
 /*
  * Event-loop lag monitor.
@@ -94,11 +95,19 @@ export function startEventLoopMonitor(options: EventLoopMonitorOptions = {}): vo
 		const wallNow = Date.now();
 		if (roundedLag >= warnThresholdMs && wallNow - lastWarnAt >= warnThrottleMs) {
 			lastWarnAt = wallNow;
+			// 附上当飞操作：一条 lag 记录如果没有"当时谁在跑"就等于不可行动。这里取快照
+			// 而不是裸调 logger 之外的东西，开销只有一次 Map 遍历。
+			const trace = snapshotMainThreadTrace();
 			logger.warn("Event loop lag detected", {
 				lagMs: roundedLag,
 				maxLagMs: state.maxLagMs,
 				thresholdMs: warnThresholdMs,
 				requests: requestsDuring(now - lagMs, now),
+				// 排在 inFlight 第一位的就是已耗时最长、最可疑的阻塞者。
+				blocking: trace.inFlight[0] ?? null,
+				inFlight: trace.inFlight,
+				recent: trace.recent.slice(0, 8),
+				slowByCount: trace.slowByCount,
 			});
 		}
 

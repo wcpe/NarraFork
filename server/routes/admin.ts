@@ -11,6 +11,7 @@ import { AppError, formatZodError } from "../lib/errors";
 import { getEventLoopLagSnapshot } from "../lib/event-loop-monitor";
 import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
+import { snapshotMainThreadTrace } from "../lib/main-thread-trace";
 import { getOAuthRateLimitSnapshot } from "../lib/oauth-rate-limit";
 import { getOAuthSecurityObservabilitySnapshot } from "../lib/oauth-security-observability";
 import {
@@ -638,12 +639,16 @@ adminRoutes.get("/diagnostics", async (c) => {
 	});
 
 	const eventLoopLag = getEventLoopLagSnapshot();
+	// 主线程在飞操作：回答"现在卡住的话，是谁在跑"。与 eventLoopLag 并列，
+	// 因为它俩只有一起看才有意义——lag 是症状，inFlight 才是病因。
+	const mainThreadTrace = snapshotMainThreadTrace();
 
 	return c.json({
 		timestamp: new Date().toISOString(),
 		uptime: Math.round(process.uptime()),
 		eventLoopLagMs: loopLagMs,
 		eventLoopLag,
+		mainThreadTrace,
 		cpu: {
 			userMs: Math.round(cpuUsage.user / 1000),
 			systemMs: Math.round(cpuUsage.system / 1000),
