@@ -115,7 +115,16 @@ export function PermissionRulePolicySync({
 	useEffect(() => {
 		// Keep observed tool IDs until completion, even if permission_resolved
 		// removes the parent pending row before the successful receipt arrives.
+		// `requestedRef` 是有界集合：超出容量时先淘汰最早的一条，避免长会话下无限增长。
 		for (const request of pendingPermissions) {
+			if (
+				typeof request.toolUseId === "string" &&
+				requestedRef.current.size >= 128 &&
+				!requestedRef.current.has(request.toolUseId)
+			) {
+				const oldest = requestedRef.current.values().next().value;
+				if (oldest) requestedRef.current.delete(oldest);
+			}
 			if (request.toolName === "RequestPermissionRule" && typeof request.toolUseId === "string")
 				requestedRef.current.add(request.toolUseId);
 		}
