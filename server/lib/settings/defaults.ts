@@ -138,8 +138,16 @@ export const DEFAULTS: NarraForkSettings = {
 		contextThresholds: cloneDefaultContextThresholds(),
 	},
 	workspace: {
-		treeSnapshotsEnabled: false,
+		// fork 保留整树快照捕获能力：这是精确回退边界的基础，上游已改为停用，
+		// 但本发行版的回退链路仍依赖它（见 workspace.treeSnapshotsEnabled 说明）。
+		treeSnapshotsEnabled: true,
 		localExecutor: true,
+		revertWorkspaceFiles: true,
+		treeSnapshotsAutoGc: true,
+		gitStatusUntrackedFileLimit: 20_000,
+	},
+	watcher: {
+		nativeEnabled: false,
 	},
 	narratorBlocks: {
 		write: true,
@@ -864,7 +872,29 @@ export const SETTING_DOCS: Record<string, FieldDoc> = {
 
 	// ── workspace ───────────────────────────────────────────────────────
 	"workspace.treeSnapshotsEnabled": {
-		desc: "历史兼容字段，默认 false。本地文件历史与整树快照已停用，此字段不改变本地捕获策略。",
+		desc: "是否为工具调用/外部编辑捕获工作区整树快照（精确回退边界）。关闭后该扫描不再运行，回退退化为按记录的 Write/Edit 输入逐文件重放；超大工作区（如游戏整合包目录）上扫描过慢时可关闭。结构性快照（fork/merge/restore）不受影响。默认 true；热路径捕获在工作区大到超出预算时也会自动降级。",
+		type: "boolean",
+		valid: "true / false，默认 true",
+	},
+	"workspace.revertWorkspaceFiles": {
+		desc: "回退历史时是否同时回退工作区文件。关闭后回退只删消息、不改动磁盘文件（等价于每次回退都选「仅删除消息」），适合「只想回退对话、不希望工作区被改写」的场景。代价是历史与工作区不再一致。与「工作区整树快照」正交；关闭期间的文件证据仍会记录，重新开启后历史仍可回退。默认 true。",
+		type: "boolean",
+		valid: "true / false，默认 true",
+	},
+	"workspace.treeSnapshotsAutoGc": {
+		desc: "是否自动 repack 整树快照影子仓库的松散对象。每次捕获都会写入新的松散对象，长期使用会累积数十万个文件并拖慢目录遍历；开启后会在后台每累计若干次捕获合并一次 pack（带冷却时间）。默认 true。",
+		type: "boolean",
+		valid: "true / false，默认 true",
+	},
+	"workspace.gitStatusUntrackedFileLimit": {
+		desc: "仓库文件数超过该值后，git status 探测改用 --untracked-files=no（不逐个列出未跟踪文件）。--untracked-files=all 需遍历整棵工作树，在数万文件仓库上极慢。整树快照捕获不受影响。0 表示禁用降级。",
+		type: "number",
+		valid: "≥0，默认 20000",
+	},
+
+	// ── watcher ─────────────────────────────────────────────────────────
+	"watcher.nativeEnabled": {
+		desc: "是否用 @parcel/watcher 原生递归监听替代 5 秒轮询回退。轮询在大型仓库上会持续执行整树 git status，是卡顿主因；建议开启。环境变量 NARRAFORK_ENABLE_NATIVE_WATCHER=1 优先。修改后需重启生效。",
 		type: "boolean",
 		valid: "true / false，默认 false",
 	},

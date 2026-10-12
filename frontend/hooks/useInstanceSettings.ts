@@ -130,6 +130,11 @@ export interface InstanceSettingsState {
 	globalCommandBlacklist: CommandBlacklistRuleInput[];
 	// Workspace
 	treeSnapshots: boolean;
+	treeSnapshotsAutoGc: boolean;
+	revertWorkspaceFiles: boolean;
+	untrackedFileLimit: number;
+	nativeWatcherEnabled: boolean;
+
 }
 
 type Setters = {
@@ -346,6 +351,11 @@ function makeDefaults(): InstanceSettingsState {
 		globalCommandWhitelist: [],
 		globalCommandBlacklist: [],
 		treeSnapshots: true,
+		treeSnapshotsAutoGc: true,
+		revertWorkspaceFiles: true,
+		untrackedFileLimit: 20000,
+		nativeWatcherEnabled: false,
+
 	};
 }
 
@@ -464,6 +474,11 @@ export function useInstanceSettings(): UseInstanceSettingsReturn {
 					settings.agent?.commandBlacklist,
 				),
 				treeSnapshots: settings.workspace?.treeSnapshotsEnabled ?? true,
+				treeSnapshotsAutoGc: settings.workspace?.treeSnapshotsAutoGc ?? true,
+				revertWorkspaceFiles: settings.workspace?.revertWorkspaceFiles ?? true,
+				untrackedFileLimit: settings.workspace?.gitStatusUntrackedFileLimit ?? 20000,
+				nativeWatcherEnabled: settings.watcher?.nativeEnabled ?? false,
+
 			};
 			serverSnapshot.current = snap;
 			setState(snap);
@@ -623,7 +638,16 @@ export function useInstanceSettings(): UseInstanceSettingsReturn {
 					ringResponseBytes: state.ringResponseBytes,
 					autoPin: state.autoPin,
 				},
-				workspace: { treeSnapshotsEnabled: state.treeSnapshots },
+				workspace: {
+					treeSnapshotsEnabled: state.treeSnapshots,
+					treeSnapshotsAutoGc: state.treeSnapshotsAutoGc,
+					revertWorkspaceFiles: state.revertWorkspaceFiles,
+					gitStatusUntrackedFileLimit: state.untrackedFileLimit,
+				},
+				watcher: {
+					nativeEnabled: state.nativeWatcherEnabled,
+				},
+
 				editor: { type: "vscode" },
 				update: {
 					source: state.updateSource,

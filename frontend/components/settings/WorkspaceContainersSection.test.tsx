@@ -27,7 +27,18 @@ for (const [language, locale] of Object.entries({ en, "zh-CN": zh })) {
 					<I18nextProvider i18n={i18n}>
 						<QueryClientProvider client={client}>
 							<MantineProvider env="test">
-								<WorkspaceContainersSection />
+								<WorkspaceContainersSection
+									treeSnapshots={enabled}
+									setTreeSnapshots={() => {}}
+									revertWorkspaceFiles
+									setRevertWorkspaceFiles={() => {}}
+									treeSnapshotsAutoGc
+									setTreeSnapshotsAutoGc={() => {}}
+									untrackedFileLimit={20_000}
+									setUntrackedFileLimit={() => {}}
+									nativeWatcherEnabled={false}
+									setNativeWatcherEnabled={() => {}}
+								/>
 							</MantineProvider>
 						</QueryClientProvider>
 					</I18nextProvider>,

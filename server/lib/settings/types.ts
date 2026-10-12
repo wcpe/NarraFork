@@ -1069,6 +1069,51 @@ export interface NarraForkSettings {
 		 * available; otherwise in this process (they don't). Default true.
 		 */
 		localExecutor?: boolean;
+		/**
+		 * 回退历史时是否同时回退工作区文件。
+		 *
+		 * 关闭后，回退只删消息、**不碰磁盘上的文件**（等价于每次回退都选「仅删除消息」）。
+		 * 这是给"只想回退对话、不想让工作区被改写"的场景用的：关闭后回退不会再有
+		 * 意外丢失文件改动的风险，代价是历史与工作区不再保持一致。
+		 *
+		 * 与 {@link treeSnapshotsEnabled} 正交：那个决定"要不要记录回退边界"，这个决定
+		 * "回退时要不要用边界"。注意文件证据（`file_change_effects`）仍会照常记录，因此
+		 * 关闭期间的删除会保留隐藏检查点，将来重新打开开关后历史仍可回退。默认 true。
+		 */
+		revertWorkspaceFiles: boolean;
+		/**
+		 * 是否自动 repack 影子仓库里的松散对象。
+		 *
+		 * 每次捕获都会向影子 git 仓库写入新的松散对象（`gc.auto=0` 防止 `add -A`
+		 * 触发意外 gc），而 `gcAll()` 只在受控维护路径运行。在长期使用中这会累积
+		 * 数十万个松散对象文件（实测单个仓库 10 万+），拖慢任何目录遍历。开启后，
+		 * 捕获路径会在**每累计若干次捕获**（而非统计对象数——那需要在热路径上跑
+		 * git，代价比它要解决的问题还大）于后台触发一次 repack，并带冷却时间避免
+		 * 对同一仓库反复触发。默认 true。
+		 */
+		treeSnapshotsAutoGc: boolean;
+		/**
+		 * 仓库文件数超过该值后，git status 探测降级为 `--untracked-files=no`。
+		 *
+		 * `--untracked-files=all` 需要遍历整棵工作树，在数万文件的仓库（尤其位于
+		 * 虚拟磁盘）上单次就要数秒。降级只影响 UI 的未跟踪文件列表；整树快照捕获
+		 * 仍走 `git add -A`，回退边界不受影响。0 表示禁用降级（始终列全部未跟踪文件）。
+		 */
+		gitStatusUntrackedFileLimit: number;
+	};
+	/**
+	 * 工作区文件监听行为。
+	 */
+	watcher: {
+		/**
+		 * 是否启用 @parcel/watcher 原生递归监听替代轮询回退。
+		 *
+		 * 默认为 false：原生监听需要额外 worker 进程，轮询是保底路径。但在大型仓库
+		 * 上轮询会以固定间隔反复执行整树 git status，是持续卡顿的主要来源，建议开启。
+		 * 环境变量 `NARRAFORK_ENABLE_NATIVE_WATCHER=1` 仍然优先（便于无人值守部署）。
+		 * 该开关在服务启动时读取，修改后需重启生效。
+		 */
+		nativeEnabled: boolean;
 	};
 	/** Independent retention policies. A null horizon never expires historical content. */
 	storageRetention: StorageRetentionSettings;

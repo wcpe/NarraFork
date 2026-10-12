@@ -677,7 +677,19 @@ export const updateSettingsSchema = z
 			.optional(),
 		storageRetention: storageRetentionPatchSchema.optional(),
 		workspace: z
-			.object({ treeSnapshotsEnabled: z.boolean(), localExecutor: z.boolean() })
+			.object({
+				treeSnapshotsEnabled: z.boolean(),
+				localExecutor: z.boolean(),
+				revertWorkspaceFiles: z.boolean(),
+				treeSnapshotsAutoGc: z.boolean(),
+				gitStatusUntrackedFileLimit: z.number().int().min(0),
+			})
+			.partial()
+			.optional(),
+		watcher: z
+			.object({
+				nativeEnabled: z.boolean(),
+			})
 			.partial()
 			.optional(),
 		outline: z.object({ enabled: z.boolean() }).partial().optional(),
