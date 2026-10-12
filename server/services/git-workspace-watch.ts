@@ -39,10 +39,20 @@ import {
 } from "./git-staging-observation";
 import { GitStatusPageError } from "./git-status-page-protocol";
 import { localGitStatusScopesOverlap } from "./git-status-query";
+import { shouldDegradeUntrackedFiles } from "./git-untracked-policy";
 import type { GitWorkspaceTarget } from "./git-workspace";
 import { getRemoteGitStatusQueryKey } from "./remote-git-service";
 
-export const WATCH_INTERVAL_MS = 3000;
+/**
+ * 工作区 git 变化的轮询间隔。
+ *
+ * 每次探测要跑 4 条 git 命令（`status --untracked-files=all`、`rev-parse`、
+ * `stash list`、`diff --cached`）外加最多 2000 次 lstat，而 `--untracked-files=all`
+ * 需要遍历整个工作树。3 秒的间隔在大型仓库（实测 1.6 万文件、位于虚拟磁盘）上会持续
+ * 产生每小时上万个 git 子进程，与 UI 自身的 git 请求争抢磁盘，表现为界面切换长时间卡顿。
+ * 15 秒仍是「外部改动能被察觉」的量级，但把后台负载降到原来的 1/5。
+ */
+export const WATCH_INTERVAL_MS = 15_000;
 export const WATCH_MAX_BYTES = 128 * 1024;
 const CATEGORIES: GitWorkspaceCategory[] = ["worktree", "index", "refs", "head", "stash"];
 export interface WatchSample {
@@ -218,6 +228,10 @@ async function probeGitWatchFacts(
 		// Comparing the bounded prefix never makes the log refresh periodically.
 		if (stash.truncated) uncertain.add("stash");
 	} else {
+		// 大仓库降级：`--untracked-files=all` 要遍历整棵工作树，在数万文件的仓库上
+		// 单次就要数秒。这里只影响指纹的"未跟踪"部分；整树快照捕获走 `git add -A`，
+		// 不受影响。降级判定本身缓存，避免每次探测都跑一次计数。
+		const degraded = await shouldDegradeUntrackedFiles(root).catch(() => false);
 		const run = async (args: string[], category: GitWorkspaceCategory) => {
 			const result = await safeSpawn({
 				cmd: ["git", "--no-optional-locks", "-C", root, ...args],
@@ -236,7 +250,8 @@ async function probeGitWatchFacts(
 				"status",
 				"--porcelain=v1",
 				"-z",
-				"--untracked-files=all",
+				// 大仓库降级：-uno 不列举未跟踪文件，避免整树遍历拖慢轮询。
+				...(degraded ? ["-uno"] : ["--untracked-files=all"]),
 				"--branch",
 				"--",
 				".",

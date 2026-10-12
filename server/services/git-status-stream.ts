@@ -72,9 +72,17 @@ export class GitStatusStreamParser {
 	}
 }
 
-export async function readGitStatusStream(cwd: string, signal: AbortSignal) {
+export async function readGitStatusStream(
+	cwd: string,
+	signal: AbortSignal,
+	options: { untracked?: "all" | "normal" | "no" } = {},
+) {
 	signal.throwIfAborted();
 	const parser = new GitStatusStreamParser();
+	// 未跟踪文件列举要遍历整棵工作树，是大仓库上最贵的一步；`-uno` 仍会给出
+	// "有没有未跟踪文件" 之外的全部状态，只是不再逐个打印它们。
+	const untrackedFlag =
+		options.untracked === "no" ? "-uno" : options.untracked === "normal" ? "-unormal" : "-uall";
 	const result = await safeSpawn({
 		cmd: [
 			"git",
@@ -85,7 +93,7 @@ export async function readGitStatusStream(cwd: string, signal: AbortSignal) {
 			"status",
 			"--porcelain=v1",
 			"-z",
-			"-uall",
+			untrackedFlag,
 			"--",
 			".",
 		],

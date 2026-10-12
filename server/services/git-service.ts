@@ -26,6 +26,7 @@ import { worktreeLock } from "../lib/async-mutex";
 import { AppError, GitAuthError, GitError, UnbornHeadError, ValidationError } from "../lib/errors";
 import type { GitIdentityEnv } from "../lib/git-identity";
 import { logger } from "../lib/logger";
+import { traced } from "../lib/main-thread-trace";
 import { envWithAmbientProxy } from "../lib/net/proxy-env";
 import { DEV_NULL } from "../lib/platform";
 import { safeSpawn } from "../lib/spawn";
@@ -64,7 +65,16 @@ import {
 import { GIT_STAGING_EXCLUDE_PATHSPEC, isGitStagingInternalPath } from "./git-staging-files";
 import { coordinateGitStatusQuery, getLocalGitStatusQueryKey } from "./git-status-query";
 import { GIT_STATUS_TIMEOUT_MS, readGitStatusStream } from "./git-status-stream";
-import { lifecycleCreationPath } from "./worktree-lifecycle-guard";
+import { shouldDegradeUntrackedFiles } from "./git-untracked-policy";
+import {
+	captureLifecycleContextPath,
+	confirmLifecyclePathCreated,
+	confirmLifecyclePathRemoved,
+	lifecycleCreationPath,
+	revalidateLifecycleTarget,
+	withProtectionReservation,
+} from "./worktree-lifecycle-guard";
+import { WORKTREES_DIR_NAME } from "./worktree-tree-snapshot";
 
 const gitRequestContext = new AsyncLocalStorage<{
 	signal?: AbortSignal;
@@ -685,6 +695,18 @@ function stripGitPathPrefix(path: string, prefix: string): string {
  */
 const PORCELAIN_UNTRACKED_ALL = ["status", "--porcelain", "-uall"];
 
+/**
+ * `git status --porcelain` 参数：对大仓库降级为 `-uno`（不列举未跟踪文件）。
+ *
+ * 见 {@link shouldDegradeUntrackedFiles}：`-uall` 在数万文件的仓库上要遍历整棵树，
+ * 是持续卡顿的主要来源。降级只影响这里的未跟踪文件列表；整树快照捕获走 `git add -A`，
+ * 不受影响。`-uno` 与 `-uall` 在 `-z` 下的输出形状一致，只是少掉 `??` 行。
+ */
+async function statusArgsFor(worktreePath: string, extra: string[] = []): Promise<string[]> {
+	const degrade = await shouldDegradeUntrackedFiles(worktreePath).catch(() => false);
+	return ["status", "--porcelain", degrade ? "-uno" : "-uall", ...extra];
+}
+
 /** One deadline covers all subprocesses in a preview, not 60s per command. */
 async function withCommitPreviewRead<T>(run: () => Promise<T>): Promise<T> {
 	const current = gitRequestContext.getStore();
@@ -860,7 +882,14 @@ export const gitService = {
 					const metadataOptions = { timeout: GIT_STATUS_TIMEOUT_MS, maxOutputBytes: 4096 };
 					const queries = [
 						execRead(["rev-parse", "--show-prefix"], cwd, true, metadataOptions),
-						readGitStatusStream(cwd, boundedSignal),
+						// 大仓库降级：未跟踪文件列举要遍历整棵工作树，是 status 里最贵的一步；
+						// 降级时改用 -uno，文件计数与其余状态仍由 porcelain 提供。
+						readGitStatusStream(cwd, boundedSignal, {
+							untracked: (await shouldDegradeUntrackedFiles(worktreePath).catch(() => false))
+								? "no"
+								: "all",
+						}),
+						// HEAD 与分支探测沿用上游的 --quiet 形式（失败不打印到 stderr）。
 						execRead(["rev-parse", "--verify", "--quiet", "HEAD"], cwd, true, metadataOptions),
 						execRead(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd, true, metadataOptions),
 					] as const;
@@ -1260,34 +1289,37 @@ export const gitService = {
 
 	async discardFiles(worktreePath: string, files: string[]): Promise<void> {
 		if (files.length === 0) return;
-		return withOrdinaryGitWrite(worktreePath, async () => {
-			// `-uall` is a SAFETY requirement here, not just a display one. Collapsed
-			// output would report `?? newdir/` for a request to discard
-			// `newdir/one.txt`, and the `git clean` below would then delete the entire
-			// directory — every sibling the user never asked to touch.
-			const statusResult = await execRead(
-				[...PORCELAIN_UNTRACKED_ALL, "--", ...files],
-				worktreePath,
-			);
-			const tracked: string[] = [];
-			const untracked: string[] = [];
-			for (const line of statusResult.stdout.split("\n").filter(Boolean)) {
-				const path = line.slice(3);
-				if (line[0] === "?" && line[1] === "?") {
-					untracked.push(path);
-				} else {
-					tracked.push(path);
-				}
+		return withWorktreeLock(worktreePath, () => this.discardFilesUnlocked(worktreePath, files));
+	},
+
+	/** {@link discardFiles} for callers already holding the worktree lock. */
+	async discardFilesUnlocked(worktreePath: string, files: string[]): Promise<void> {
+		if (files.length === 0) return;
+		// `-uall` is a SAFETY requirement here, not just a display one. Collapsed
+		// output would report `?? newdir/` for a request to discard
+		// `newdir/one.txt`, and the `git clean` below would then delete the entire
+		// directory — every sibling the user never asked to touch.
+		// 刻意 NOT 走 statusArgsFor 的大仓库降级：这里是书写路径，`-uno` 会让
+		// untracked 集合为空，用户请求删除的未跟踪文件反而删不掉。
+		const statusResult = await execRead([...PORCELAIN_UNTRACKED_ALL, "--", ...files], worktreePath);
+		const tracked: string[] = [];
+		const untracked: string[] = [];
+		for (const line of statusResult.stdout.split("\n").filter(Boolean)) {
+			const path = line.slice(3);
+			if (line[0] === "?" && line[1] === "?") {
+				untracked.push(path);
+			} else {
+				tracked.push(path);
 			}
-			if (tracked.length > 0) {
-				const r = await exec(["checkout", "HEAD", "--", ...tracked], worktreePath);
-				if (r.exitCode !== 0) throw new GitError(`git checkout failed: ${r.stderr}`);
-			}
-			if (untracked.length > 0) {
-				const r = await exec(["clean", "-f", "--", ...untracked], worktreePath);
-				if (r.exitCode !== 0) throw new GitError(`git clean failed: ${r.stderr}`);
-			}
-		});
+		}
+		if (tracked.length > 0) {
+			const r = await exec(["checkout", "HEAD", "--", ...tracked], worktreePath);
+			if (r.exitCode !== 0) throw new GitError(`git checkout failed: ${r.stderr}`);
+		}
+		if (untracked.length > 0) {
+			const r = await exec(["clean", "-f", "--", ...untracked], worktreePath);
+			if (r.exitCode !== 0) throw new GitError(`git clean failed: ${r.stderr}`);
+		}
 	},
 
 	async discardAll(worktreePath: string): Promise<void> {
@@ -1367,7 +1399,7 @@ export const gitService = {
 		// Check if file is untracked. `-uall` so a file inside a brand-new directory
 		// is reported as itself rather than as its collapsed parent directory.
 		const statusResult = await execRead(
-			[...PORCELAIN_UNTRACKED_ALL, "--", filePath],
+			await statusArgsFor(worktreePath, ["--", filePath]),
 			worktreePath,
 			true,
 		);
