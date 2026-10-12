@@ -2268,6 +2268,28 @@ describe("action unavailable evidence, actual failure outcomes and bounded reque
 });
 
 describe("production preview API and actual local evidence", () => {
+	test("revertWorkspaceFiles=false makes the preview endpoint refuse instead of reverting", async () => {
+		// 实例开关关闭文件回退后，计划式预览接口必须干脆拒绝，而不是返回一个看似可用
+		// 的计划——调用方以为能回退文件，apply 时才发现被拒绝。这里断言 HTTP 层直接
+		// 给出可识别的 409，让前端把「删除并回退文件」呈现为不可用。
+		const previous = settings.workspace.revertWorkspaceFiles;
+		settings.workspace.revertWorkspaceFiles = false;
+		try {
+			const path = join(workspace, "gated.txt");
+			await writeFile(path, "A0\n");
+			await write(path, "A1\n");
+			const response = await prepare();
+			expect(response.status).toBe(409);
+			const body = await response.json();
+			expect(body.code).toBe("REVERT_PLANNER_WORKSPACE_REVERT_DISABLED");
+			// 拒绝时不得留下任何计划，也不得改动磁盘。
+			expect(ownPlans()).toHaveLength(0);
+			expect(await readFile(path, "utf8")).toBe("A1\n");
+		} finally {
+			settings.workspace.revertWorkspaceFiles = previous;
+		}
+	});
+
 	test("real Write -> human editor -> Edit -> late human produces a prepared HTTP plan without applying", async () => {
 		const path = join(workspace, "combined.txt");
 		// A two-character marker can occur inside an unrelated random metadata ID.

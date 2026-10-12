@@ -55,6 +55,13 @@ export interface RevertScopeConfirmModalProps {
 	confirmNoFilesLabel: string;
 	/** The history-only exit: delete/regenerate but leave the workspace alone. */
 	messagesOnlyLabel: string;
+	/**
+	 * 实例设置 `chapters.revertWorkspaceFiles=false`：服务器会拒绝任何文件回退。
+	 *
+	 * 由**服务器设置**而非本地状态决定，所以按钮的可用性与服务端实际行为永远一致；
+	 * 隐藏而不是禁用：留一个必然报错的按钮只会让用户以为可以点。
+	 */
+	workspaceRevertDisabled?: boolean;
 	onConfirm: (opts: RevertActionConfirmOptions) => void;
 	onCancel: () => void;
 }
@@ -160,6 +167,7 @@ export function RevertScopeConfirmModal({
 	confirmWithRevertLabel,
 	confirmNoFilesLabel,
 	messagesOnlyLabel,
+	workspaceRevertDisabled,
 	onConfirm,
 	onCancel,
 }: RevertScopeConfirmModalProps) {
@@ -533,7 +541,9 @@ export function RevertScopeConfirmModal({
 					{!submitting && !(noFileWork && !revertBlocked) && (
 						<Button
 							size="xs"
-							variant="default"
+							// 设置关闭时这是唯一出口，用主色而不是次要色：此时它就是“确认”。
+							variant={workspaceRevertDisabled ? "filled" : "default"}
+							color={workspaceRevertDisabled ? "blue" : undefined}
 							onClick={() => {
 								if (!opened || submitting || confirmationDisabled) return;
 								onConfirm({ skipRevert: true });
@@ -544,43 +554,45 @@ export function RevertScopeConfirmModal({
 							{messagesOnlyLabel}
 						</Button>
 					)}
-					<Button
-						size="xs"
-						color="red"
-						disabled={revertBlocked || submitting || (snapshotPlan && !snapshotAccepted)}
-						onClick={() => {
-							if (revertBlocked || submitting || (snapshotPlan && !snapshotAccepted)) return;
-							if (plan) {
-								if (planUnavailableKey(plan, previewKey, activeFiles.length) || !plan.planHash)
-									return;
-								setRetiredPlanId(plan.planId);
-								onConfirm({
-									skipRevert: false,
-									revertPlan: {
-										planId: plan.planId,
-										planHash: plan.planHash,
-										action: plan.action,
-										...(snapshotPlan && snapshotAccepted
-											? { acceptSnapshotRestore: true as const }
-											: {}),
-									},
-								});
-							}
-						}}
-						loading={isLoading || submitting}
-					>
-						{submitting
-							? t("revertApplying")
-							: revertBlocked
-								? t("revertScopeUnavailableTitle")
-								: snapshotPlan
-									? t("revertSnapshotConfirm")
-									: plan && !plan.coverageComplete
-										? t("revertPartialConfirm")
-										: activeFiles.length > 0
-											? confirmWithRevertLabel
-											: confirmNoFilesLabel}
-					</Button>
+					{workspaceRevertDisabled ? null : (
+						<Button
+							size="xs"
+							color="red"
+							disabled={revertBlocked || submitting || (snapshotPlan && !snapshotAccepted)}
+							onClick={() => {
+								if (revertBlocked || submitting || (snapshotPlan && !snapshotAccepted)) return;
+								if (plan) {
+									if (planUnavailableKey(plan, previewKey, activeFiles.length) || !plan.planHash)
+										return;
+									setRetiredPlanId(plan.planId);
+									onConfirm({
+										skipRevert: false,
+										revertPlan: {
+											planId: plan.planId,
+											planHash: plan.planHash,
+											action: plan.action,
+											...(snapshotPlan && snapshotAccepted
+												? { acceptSnapshotRestore: true as const }
+												: {}),
+										},
+									});
+								}
+							}}
+							loading={isLoading || submitting}
+						>
+							{submitting
+								? t("revertApplying")
+								: revertBlocked
+									? t("revertScopeUnavailableTitle")
+									: snapshotPlan
+										? t("revertSnapshotConfirm")
+										: plan && !plan.coverageComplete
+											? t("revertPartialConfirm")
+											: activeFiles.length > 0
+												? confirmWithRevertLabel
+												: confirmNoFilesLabel}
+						</Button>
+					)}
 				</Group>
 			</Stack>
 		</Modal>
@@ -593,6 +605,7 @@ export function RevertActionConfirmModal({
 	action,
 	pending,
 	submitting,
+	revertWorkspaceFiles,
 	onConfirm,
 	onCancel,
 }: {
@@ -600,6 +613,8 @@ export function RevertActionConfirmModal({
 	action: "rollback_to_block" | "delete_tool_block";
 	pending: { messageId: string; blockIndex: number } | null;
 	submitting?: boolean;
+	/** 实例设置 `chapters.revertWorkspaceFiles`；false 时隐藏「删除并回退文件」。 */
+	revertWorkspaceFiles?: boolean;
 	onConfirm: (opts: RevertActionConfirmOptions) => void;
 	onCancel: () => void;
 }) {
@@ -651,6 +666,7 @@ export function RevertActionConfirmModal({
 			messagesOnlyLabel={t(
 				isBlockDelete ? "blockDeleteHistoryOnly" : "rollbackConfirmMessagesOnly",
 			)}
+			workspaceRevertDisabled={revertWorkspaceFiles === false}
 			onConfirm={(opts) => {
 				if (!pending || submitting || !preview.contextReady) return;
 				if (!opts.skipRevert && opts.revertPlan?.action !== action) return;

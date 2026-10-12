@@ -94,7 +94,7 @@ import {
 	ownTurnSql,
 	RUNTIME_SOURCE_COLUMNS,
 } from "../lib/runtime-source";
-import { resolveDefaultReasoningEffort, resolveProvider } from "../lib/settings";
+import { resolveDefaultReasoningEffort, resolveProvider, settings } from "../lib/settings";
 import { toolCallWithExecutionTargets } from "../lib/tool-execution-target-projection";
 import { MAX_BATCH_DELETE_BLOCKS } from "../lib/validators/narrators";
 import { broadcastToNarrator } from "../websocket/narrator-ws";
@@ -351,6 +351,28 @@ type BlockDeletionPlan = {
 	toolCalls: Array<typeof narratorToolCalls.$inferSelect>;
 	checkpointToolCalls: Array<typeof narratorToolCalls.$inferSelect>;
 };
+
+/**
+ * 实例设置 `chapters.revertWorkspaceFiles=false` 时，把任何删除请求强制为
+ * 「仅删历史、不动文件」。
+ *
+ * 在这里收口而不是逐个调用点判断：`skipRevert` 在本模块里被读取十余处
+ * （计划、检查点、`applyBlockDeletionTx`、两处事务分岔），逐个判断必然漏掉一个，
+ * 而漏掉的后果是**文件被静默改写**——正是这个开关存在的意义。所有删除入口
+ * （`deleteMessage` / `deleteMessagesAfter` / `deleteMessageBlock` /
+ * `deleteMessageBlocks`）都在调用 `deleteMessageRange` / `deleteBlockSelection`
+ * 之前经由此处，因此一处即覆盖全部调用方。
+ *
+ * 注意：这不改写调用方拿到的 `scope`。关闭文件回退后 `scope` 已无意义，但保留它
+ * 可以让"重新打开开关"的语义保持可预期。
+ */
+function forceSkipRevertWhenDisabled<T extends { skipRevert?: boolean }>(
+	opts: T | undefined,
+): T | undefined {
+	if (settings.workspace?.revertWorkspaceFiles !== false) return opts;
+	if (opts?.skipRevert === true) return opts;
+	return { ...(opts ?? ({} as T)), skipRevert: true };
+}
 
 // M0 admission limits: apply to internal callers and skipRevert too, not only HTTP.
 // Larger rewrites need the worker-backed history planner, not a larger main-thread tx.
@@ -5087,7 +5109,12 @@ const narratorMessageQueriesUnlocked = {
 	},
 
 	async deleteMessage(narratorId: string, messageId: string, opts?: BlockDeleteOptions) {
-		const result = await deleteMessageRange(narratorId, messageId, true, opts);
+		const result = await deleteMessageRange(
+			narratorId,
+			messageId,
+			true,
+			forceSkipRevertWhenDisabled(opts),
+		);
 		return {
 			deletedCount: result.deletedCount,
 			...(result.revertResult ? { revertResult: result.revertResult } : {}),
@@ -5442,7 +5469,7 @@ const narratorMessageQueriesUnlocked = {
 	},
 
 	async deleteMessagesAfter(narratorId: string, messageId: string, opts?: BlockDeleteOptions) {
-		return deleteMessageRange(narratorId, messageId, false, opts);
+		return deleteMessageRange(narratorId, messageId, false, forceSkipRevertWhenDisabled(opts));
 	},
 
 	async deleteMessageBlock(
@@ -5451,7 +5478,11 @@ const narratorMessageQueriesUnlocked = {
 		blockIndex: number,
 		opts?: BlockDeleteOptions,
 	) {
-		const result = await deleteBlockSelection(narratorId, [{ messageId, blockIndex }], opts);
+		const result = await deleteBlockSelection(
+			narratorId,
+			[{ messageId, blockIndex }],
+			forceSkipRevertWhenDisabled(opts),
+		);
 		return {
 			messageDeleted: result.results[0]?.messageDeleted ?? false,
 			...(result.revertResult ? { revertResult: result.revertResult } : {}),
@@ -5465,7 +5496,7 @@ const narratorMessageQueriesUnlocked = {
 		blocks: Array<{ messageId: string; blockIndex: number }>,
 		opts?: BlockDeleteOptions,
 	) {
-		return deleteBlockSelection(narratorId, blocks, opts);
+		return deleteBlockSelection(narratorId, blocks, forceSkipRevertWhenDisabled(opts));
 	},
 
 	/**

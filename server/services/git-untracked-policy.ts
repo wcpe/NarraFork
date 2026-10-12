@@ -47,7 +47,7 @@ function countNulEntries(stdout: string): number {
  * 探测失败时保守选择"不降级"，避免因为一次临时错误永久丢掉了未跟踪文件列表。
  */
 export async function shouldDegradeUntrackedFiles(worktreePath: string): Promise<boolean> {
-	const limit = settings.chapters.gitStatusUntrackedFileLimit;
+	const limit = settings.workspace.gitStatusUntrackedFileLimit;
 	if (!limit || limit <= 0) return false;
 
 	const key = normalizeCacheKey(worktreePath);

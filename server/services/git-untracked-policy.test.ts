@@ -49,10 +49,10 @@ const { resetUntrackedPolicyCacheForTest, shouldDegradeUntrackedFiles } = await 
 );
 
 /** preload 会恢复 settings 快照，这里仍显式还原，避免用例间互相影响。 */
-const originalLimit = settings.chapters.gitStatusUntrackedFileLimit;
+const originalLimit = settings.workspace.gitStatusUntrackedFileLimit;
 
 function setLimit(limit: number): void {
-	settings.chapters.gitStatusUntrackedFileLimit = limit;
+	settings.workspace.gitStatusUntrackedFileLimit = limit;
 }
 
 /** 生成 n 条 NUL 结尾的条目，形如真实 `git ls-files -z` 的输出。 */
@@ -68,7 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	settings.chapters.gitStatusUntrackedFileLimit = originalLimit;
+	settings.workspace.gitStatusUntrackedFileLimit = originalLimit;
 	resetUntrackedPolicyCacheForTest();
 });
 

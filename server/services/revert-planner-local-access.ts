@@ -484,11 +484,32 @@ async function prepareLocalRevertPlanCore(request: RevertPlannerRequest & { sign
 	}
 }
 
+/**
+ * 实例设置 `chapters.revertWorkspaceFiles=false` 时拒绝文件回退。
+ *
+ * 这里拒绝而不是静默改走历史删除：计划式路径的存在意义就是"回退文件"，让它在
+ * 设置关闭时假装成功会让调用方以为文件被还原了。抛一个可识别的 409 让前端把
+ * 「删除并回退文件」按钮呈现为不可用（UI 已支持 `revertBlocked` 状态），
+ * 而「仅删除消息」那条路径完全不经过本模块，因此不受影响、照常可用。
+ *
+ * `deleteMessageRange` / `deleteBlockSelection` 里另有一道 `skipRevert` 收口，
+ * 覆盖遗留通道；两处合起来才是完整的开关语义。
+ */
+function assertWorkspaceRevertEnabled(): void {
+	if (settings.workspace?.revertWorkspaceFiles === false) {
+		throw new RevertPlannerError(
+			"WORKSPACE_REVERT_DISABLED",
+			"Workspace file rollback is disabled; only history can be reverted.",
+		);
+	}
+}
+
 export async function prepareLocalRevertPlan(request: RevertPlannerRequest) {
 	const signal = request.signal ?? AbortSignal.timeout(FILE_CHANGE_LIMITS.planLifetimeMs);
 	try {
 		await access.owner(request.principal, request.narratorId, signal);
 		assertFileHistoryEnabledForDevice(LOCAL_DEVICE_ID);
+		assertWorkspaceRevertEnabled();
 		const current = db
 			.select({ messageVersion: narrators.messageVersion })
 			.from(narrators)
@@ -775,6 +796,9 @@ export async function applyLocalRevertPlan(
 	const owner = await access.owner(principal, narratorId, signal);
 	assertFileHistoryEnabledForDevice(LOCAL_DEVICE_ID);
 	await assertLocalRevertPlatform();
+	// 计划可能在设置翻转**之前**就已准备好（预览有一次往返），因此 apply 必须
+	// 独立再查一次：否则用户在预览弹窗里关掉开关，点确认仍会写盘。
+	assertWorkspaceRevertEnabled();
 	const { plans, transactions } = await services(signal);
 	const plan = await plans.getSummary(owner, planId, { signal });
 	if (plan.planHash !== input.planHash)

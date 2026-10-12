@@ -2667,6 +2667,111 @@ describe("device-aware snapshot revert", () => {
 		expect(visibleRemaining[0]?.messageId).toBe(boundaryId);
 	});
 
+	test("the revertWorkspaceFiles=false instance setting forces history-only deletion", async () => {
+		// 端到端：实例开关关闭文件回退后，调用方**不传** skipRevert 也必须落在
+		// 「仅删消息」上。这里刻意不传 skipRevert，否则测到的就只是已有的手动选项。
+		// 断言重点在文件未被改写——这个开关存在的全部意义就是不碰磁盘。
+		const previous = settings.workspace.revertWorkspaceFiles;
+		settings.workspace.revertWorkspaceFiles = false;
+		try {
+			const cwd = mkdtempSync(join(tmpdir(), "nf-no-revert-files-"));
+			tempDirs.push(cwd);
+			const narratorId = await createNarrator(cwd);
+			const localPath = join(cwd, "keep.txt");
+			writeFileSync(localPath, "current");
+			await db.insert(narratorFileSnapshots).values({
+				id: generateId(),
+				narratorId,
+				deviceId: "local",
+				filePath: localPath,
+				originalContent: "original",
+				createdAt: new Date().toISOString(),
+			});
+			const boundaryId = generateId();
+			await db.insert(narratorMessages).values({
+				id: boundaryId,
+				narratorId,
+				role: "user",
+				contentJson: [],
+				createdAt: new Date().toISOString(),
+			});
+			await db.insert(narratorMessageRefs).values({
+				id: generateId(),
+				narratorId,
+				messageId: boundaryId,
+				seq: 0,
+			});
+			await addToolCall(
+				narratorId,
+				1,
+				{ file_path: localPath, content: "current" },
+				{ deviceId: "local", filePath: localPath },
+			);
+
+			// No skipRevert: the caller is asking for a full revert.
+			const result = await narratorService.deleteMessagesAfter(narratorId, boundaryId, {});
+
+			expect(result.deletedCount).toBe(1);
+			// File stays at its current content — the setting overrode the caller.
+			expect(readFileSync(localPath, "utf8")).toBe("current");
+		} finally {
+			settings.workspace.revertWorkspaceFiles = previous;
+		}
+	});
+
+	test("revertWorkspaceFiles=true never forces history-only above the caller's choice", async () => {
+		// 反向保护：默认开启时不能把 skipRevert 偷偷强加为 true，否则「删除并回退文件」失效。
+		// 断言方式是观察副作用——强制 skipRevert 会把这次删除变成"静默成功且文件不动",
+		// 而它的真实行为是拒绝一次无法验证的回退。两者不可混淆。
+		const previous = settings.workspace.revertWorkspaceFiles;
+		settings.workspace.revertWorkspaceFiles = true;
+		try {
+			const cwd = mkdtempSync(join(tmpdir(), "nf-revert-files-on-"));
+			tempDirs.push(cwd);
+			const narratorId = await createNarrator(cwd);
+			const localPath = join(cwd, "keep.txt");
+			writeFileSync(localPath, "current plus a later external edit");
+			await db.insert(narratorFileSnapshots).values({
+				id: generateId(),
+				narratorId,
+				deviceId: "local",
+				filePath: localPath,
+				originalContent: "original",
+				createdAt: new Date().toISOString(),
+			});
+			const boundaryId = generateId();
+			await db.insert(narratorMessages).values({
+				id: boundaryId,
+				narratorId,
+				role: "user",
+				contentJson: [],
+				createdAt: new Date().toISOString(),
+			});
+			await db.insert(narratorMessageRefs).values({
+				id: generateId(),
+				narratorId,
+				messageId: boundaryId,
+				seq: 0,
+			});
+			await addToolCall(
+				narratorId,
+				1,
+				{ file_path: localPath, content: "current" },
+				{ deviceId: "local", filePath: localPath },
+			);
+
+			// 开关开启时，显式 skipRevert:false 必须仍走文件回退分支：
+			// 证据不完整时它拒绝，而不是退化成 history-only。
+			await expect(
+				narratorService.deleteMessagesAfter(narratorId, boundaryId, { skipRevert: false }),
+			).rejects.toThrow();
+			// 拒绝即保留了历史与文件——与"强制 history-only 的成功"截然不同。
+			expect(readFileSync(localPath, "utf8")).toBe("current plus a later external edit");
+		} finally {
+			settings.workspace.revertWorkspaceFiles = previous;
+		}
+	});
+
 	test("default deletion refuses unverified replay and preserves later writes and history", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "nf-skiprevert-default-"));
 		tempDirs.push(cwd);

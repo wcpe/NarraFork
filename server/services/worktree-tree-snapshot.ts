@@ -66,9 +66,9 @@ import { AsyncMutex } from "../lib/async-mutex";
 import { canWriteOptionalDiskData, DiskSpaceError, guardDiskWrite } from "../lib/disk-safety";
 import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
-import { settings } from "../lib/settings";
 import { getNarraforkPath } from "../lib/narrafork-home";
 import { pathsEqualForOS } from "../lib/platform-path";
+import { settings } from "../lib/settings";
 import { safeSpawn } from "../lib/spawn";
 import { GIT_STAGING_EXCLUDE_PATHSPEC, isGitStagingInternalPath } from "./git-staging-files";
 import { snapshotCaptureReceipts } from "./snapshot-capture-receipts";
@@ -78,8 +78,8 @@ import {
 	treeSnapshotPhysicalDir as shadowDir,
 	snapshotPathIdentity,
 	treeSnapshotKey,
+	treeSnapshotPhysicalDirName,
 } from "./tree-snapshot-paths";
-import { treeSnapshotPhysicalDirName } from "./tree-snapshot-paths";
 
 export { treeSnapshotKey } from "./tree-snapshot-paths";
 
@@ -1178,26 +1178,6 @@ async function collectReferencedShadowKeys(): Promise<Set<string>> {
 		keys.add(treeSnapshotPhysicalDirName(deviceId, worktreePath));
 	};
 
-	const chapterRows = await db
-		.select({
-			shadowKey: chapters.snapshotShadowKey,
-			worktreePath: chapters.worktreePath,
-		})
-		.from(chapters)
-		.all();
-	for (const row of chapterRows) {
-		if (row.shadowKey) {
-			const separator = row.shadowKey.indexOf("\u0000");
-			if (separator > 0) {
-				add(row.shadowKey.slice(0, separator), row.shadowKey.slice(separator + 1));
-			}
-		}
-		if (row.worktreePath) {
-			add(LOCAL_DEVICE_ID, row.worktreePath);
-			add(LOCAL_DEVICE_ID, normalizePathForComparison(row.worktreePath));
-		}
-	}
-
 	const snapshotRows = await db
 		.select({
 			deviceId: worktreeTreeSnapshots.deviceId,
@@ -1208,40 +1188,6 @@ async function collectReferencedShadowKeys(): Promise<Set<string>> {
 	for (const row of snapshotRows) add(row.deviceId, row.worktreePath);
 
 	return keys;
-}
-
-/**
- * Run a three-way tree merge without taking the shadow lock.
- *
- * `--no-messages -z` yields the most stable shape to parse: the merged tree hash,
- * then one NUL-terminated path per conflicted file. Without `-z` the paths are
- * newline-separated (unsafe for paths containing newlines) and the human-readable
- * message block is locale-dependent.
- *
- * `base` may be null, which omits `--merge-base` and lets git find the merge base
- * itself by walking the commits' ancestry. That only works for *commits*: bare
- * trees have no ancestry, so the rollback path always passes an explicit base while
- * the snapshot-DAG path relies on git's own computation. Getting this base wrong is
- * what produces spurious conflicts, so deferring to git is strictly safer wherever
- * a real DAG exists.
- *
- * Exit 0 means a clean merge, 1 means conflicts, anything else is a real failure.
- */
-async function mergeTreeUnlocked(
-	dir: string,
-	worktreePath: string,
-	base: string | null,
-	ours: string,
-	theirs: string,
-): Promise<TreeMergeResult> {
-	return mergeGitTrees({
-		gitDir: dir,
-		worktreePath,
-		base,
-		ours,
-		theirs,
-		config: SHADOW_CONFIG_ENTRIES,
-	});
 }
 
 /** Outcome of reversing a set of segments out of the current workspace state. */
@@ -1837,7 +1783,7 @@ const autoGcInFlight = new Set<string>();
 
 function maybeScheduleAutoGc(dir: string): void {
 	try {
-		if (settings.chapters?.treeSnapshotsAutoGc !== true) return;
+		if (settings.workspace?.treeSnapshotsAutoGc !== true) return;
 		const count = (autoGcCaptureCounts.get(dir) ?? 0) + 1;
 		autoGcCaptureCounts.set(dir, count);
 		if (count < AUTO_GC_EVERY_N_CAPTURES) return;
@@ -1851,7 +1797,7 @@ function maybeScheduleAutoGc(dir: string): void {
 		void (async () => {
 			try {
 				if (!existsSync(resolve(dir, "HEAD"))) return;
-				await acquireShadowStructural(dir, async () => {
+				await shadowLock.acquire(dir, async () => {
 					const result = await runGit(["gc", "--no-prune", "--quiet"], dir, dir);
 					if (result.exitCode !== 0) {
 						logger.warn("Tree snapshot auto-gc failed", { dir, stderr: result.stderr });
@@ -2273,7 +2219,7 @@ export const worktreeTreeSnapshot = {
 			if (!referenced.has(entry.name)) {
 				// 孤儿：无引用，直接删目录。仍需串行化，避免与刚启动的捕获竞争。
 				try {
-					await acquireShadowStructural(dir, async () => {
+					await shadowLock.acquire(dir, async () => {
 						rmSync(dir, { recursive: true, force: true });
 					});
 					removed++;
@@ -2293,7 +2239,7 @@ export const worktreeTreeSnapshot = {
 				continue;
 			}
 			try {
-				await acquireShadowStructural(dir, async () => {
+				await shadowLock.acquire(dir, async () => {
 					const result = await runGit(["gc", "--no-prune", "--quiet"], dir, dir);
 					if (result.exitCode !== 0) throw new Error(result.stderr || "git gc failed");
 				});
