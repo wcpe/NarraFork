@@ -28,6 +28,7 @@ import {
 	isNull,
 	like,
 	lt,
+	lte,
 	ne,
 	notExists,
 	notInArray,
@@ -2893,7 +2894,6 @@ class BackgroundTaskService {
 		});
 	}
 
-	/** Read the maintained active closure; never discover historical descendants here. */
 	private async descendantOccupancy(
 		rootIds: string[],
 		observation?: ReadObservation,
@@ -3435,9 +3435,236 @@ class BackgroundTaskService {
 		parentNarratorIds: string[],
 	): Promise<Map<string, BackgroundTaskActiveCounts>> {
 		const ids = [...new Set(parentNarratorIds.filter((id) => typeof id === "string" && id))];
-		if (ids.length === 0) return new Map();
-		await backgroundOccupancyStore.flush();
-		return backgroundOccupancyStore.snapshot(ids).counts;
+		const result = new Map<string, BackgroundTaskActiveCounts>();
+		if (ids.length === 0) return result;
+		if (ids.length > 4_096) {
+			logger.warn("Background task batch count root limit exceeded", { roots: ids.length });
+			throw new Error("Background task batch count incomplete: root limit");
+		}
+		// 按 parent 分别累计「可中断的工作」与「长驻服务」：两者的上限互相独立，
+		// 否则一连串常驻服务会把活跃工作挤到计数为 0。
+		const counts = new Map<string, number>();
+		const services = new Map<string, number>();
+
+		const cap = BACKGROUND_TASK_ACTIVE_LIMIT + 1;
+		const candidateSq = db
+			.select({
+				id: backgroundTasks.id,
+				parentNarratorId: backgroundTasks.parentNarratorId,
+				type: backgroundTasks.type,
+				status: backgroundTasks.status,
+				subagentNarratorId: backgroundTasks.subagentNarratorId,
+				backgroundKind: backgroundTasks.backgroundKind,
+				rn: sql<number>`ROW_NUMBER() OVER (PARTITION BY ${backgroundTasks.parentNarratorId}, (${backgroundTasks.type} = 'bash' and coalesce(${backgroundTasks.backgroundKind}, 'task') = 'service') ORDER BY ${backgroundTasks.createdAt} DESC, ${backgroundTasks.id} DESC)`.as(
+					"rn",
+				),
+			})
+			.from(backgroundTasks)
+			.where(
+				and(
+					inArray(backgroundTasks.parentNarratorId, ids),
+					or(
+						eq(backgroundTasks.status, "running"),
+						eq(backgroundTasks.status, "paused"),
+						eq(backgroundTasks.type, "agent"),
+					),
+				),
+			)
+			.as("candidates");
+		const candidateRows = await db
+			.select({
+				id: candidateSq.id,
+				parentNarratorId: candidateSq.parentNarratorId,
+				type: candidateSq.type,
+				backgroundKind: candidateSq.backgroundKind,
+				status: candidateSq.status,
+				subagentNarratorId: candidateSq.subagentNarratorId,
+			})
+			.from(candidateSq)
+			.where(lte(candidateSq.rn, cap))
+			.limit(16_385)
+			.all();
+		const serviceCandidateCount = candidateRows.filter(
+			(row) => row.type === "bash" && row.backgroundKind === "service",
+		).length;
+		if (serviceCandidateCount > 8_192 || candidateRows.length - serviceCandidateCount > 8_192) {
+			logger.warn("Background task batch count candidate limit exceeded", {
+				roots: ids.length,
+				rows: candidateRows.length,
+			});
+			throw new Error("Background task batch count incomplete: candidate limit");
+		}
+
+		// Reconcile agent rows against their subagent narrators' current state —
+		// same inputs as reconcileSummaries, but count-only (no list items built).
+		const agentIds = [
+			...new Set(
+				candidateRows
+					.filter((row) => row.type === "agent")
+					.map((row) => row.subagentNarratorId ?? row.id),
+			),
+		];
+		const narratorState = new Map<
+			string,
+			{
+				status: string;
+				isBackground: boolean | null;
+				backgroundStatus: string | null;
+				substatus: string | null;
+				errorMessage: string | null;
+			}
+		>();
+		/**
+		 * Degrades on timeout rather than throwing.
+		 *
+		 * This feeds BADGE COUNTS (`/api/narrators`, the recent-tabs runtime
+		 * refresh). Both surfacing paths already treat the number as a capped
+		 * lower bound — `BACKGROUND_TASK_ACTIVE_LIMIT` truncation is an accepted
+		 * state — so an under-count is strictly better than the 500 this used to
+		 * throw whenever the graph took longer than the wall-clock budget. The
+		 * list paths below stay strict: there an incomplete graph would silently
+		 * DROP rows rather than under-count them.
+		 */
+		const { childCounts, occupied } = await this.descendantOccupancy([...ids, ...agentIds]);
+		if (agentIds.length > 0) {
+			const narratorRows = await db
+				.select({
+					id: narrators.id,
+					status: narrators.status,
+					isBackground: narrators.isBackground,
+					backgroundStatus: narrators.backgroundStatus,
+					substatus: narrators.substatus,
+					errorMessage: narrators.errorMessage,
+				})
+				.from(narrators)
+				.where(inArray(narrators.id, agentIds))
+				.all();
+			for (const row of narratorRows) narratorState.set(row.id, row);
+		}
+
+		const isLive = await this.getLivenessFn();
+		// Same overlay as applyLiveness, minus transfer progress (which never
+		// changes whether a row counts as active).
+		const liveEffectiveStatus = (row: {
+			type: string;
+			status: string;
+			subagentNarratorId: string | null;
+			id: string;
+			effectiveStatus: string;
+		}): string => {
+			if (!isLive || row.type !== "agent") return row.effectiveStatus;
+			if (!isLive(row.subagentNarratorId ?? row.id)) return row.effectiveStatus;
+			if (row.effectiveStatus === "taken_over") return "taken_over";
+			return row.status === "running" ? "running" : "continued";
+		};
+
+		for (const row of candidateRows) {
+			const subagentNarratorId = row.type === "agent" ? (row.subagentNarratorId ?? row.id) : null;
+			const currentNarrator = subagentNarratorId
+				? (narratorState.get(subagentNarratorId) ?? null)
+				: null;
+			const effectiveStatus = liveEffectiveStatus({
+				...row,
+				effectiveStatus: resolveBackgroundTaskEffectiveStatus({
+					taskStatus: row.status,
+					currentNarratorStatus: currentNarrator?.status ?? null,
+					currentNarratorIsBackground: currentNarrator?.isBackground,
+					currentNarratorBackgroundStatus: currentNarrator?.backgroundStatus,
+					currentNarratorSubstatus: currentNarrator?.substatus,
+					currentNarratorErrorMessage: currentNarrator?.errorMessage,
+					activeChildTaskCount: subagentNarratorId ? (childCounts.get(subagentNarratorId) ?? 0) : 0,
+				}),
+			});
+			if (isBackgroundTaskActiveStatus(effectiveStatus as BackgroundTaskEffectiveStatus)) {
+				const bucket = row.type === "bash" && row.backgroundKind === "service" ? services : counts;
+				bucket.set(row.parentNarratorId, (bucket.get(row.parentNarratorId) ?? 0) + 1);
+			}
+		}
+
+		// Same legacy candidates and per-parent cap/order as listLegacyRows.
+		// The bounded graph also discovers idle legacy ancestors of live work.
+		const occupiedIds = [...occupied];
+		const legacySq = db
+			.select({
+				id: narrators.id,
+				parentNarratorId: narrators.parentNarratorId,
+				status: narrators.status,
+				isBackground: narrators.isBackground,
+				backgroundStatus: narrators.backgroundStatus,
+				substatus: narrators.substatus,
+				errorMessage: narrators.errorMessage,
+				rn: sql<number>`ROW_NUMBER() OVER (PARTITION BY ${narrators.parentNarratorId} ORDER BY ${narrators.createdAt} DESC, ${narrators.id} DESC)`.as(
+					"rn",
+				),
+			})
+			.from(narrators)
+			.where(
+				and(
+					inArray(narrators.parentNarratorId, ids),
+					or(eq(narrators.isBackground, true), like(narrators.variant, "subagent:%")),
+					notExists(
+						db
+							.select({ one: sql`1` })
+							.from(backgroundTasks)
+							.where(
+								or(
+									eq(backgroundTasks.id, narrators.id),
+									and(
+										eq(backgroundTasks.type, "agent"),
+										eq(backgroundTasks.subagentNarratorId, narrators.id),
+									),
+								),
+							),
+					),
+					or(
+						eq(narrators.backgroundStatus, "running"),
+						inArray(narrators.status, ["working", "waiting"]),
+						like(narrators.substatus, '%"taken_over"%'),
+						occupiedIds.length > 0 ? inArray(narrators.id, occupiedIds) : undefined,
+					),
+				),
+			)
+			.as("legacy_candidates");
+		const legacyRows = await db.select().from(legacySq).where(lte(legacySq.rn, cap)).all();
+		for (const row of legacyRows) {
+			if (!row.parentNarratorId) continue;
+			const status =
+				row.backgroundStatus ??
+				(row.status === "working" || row.status === "waiting" ? "running" : "completed");
+			const effectiveStatus = liveEffectiveStatus({
+				id: row.id,
+				type: "agent",
+				status,
+				subagentNarratorId: row.id,
+				effectiveStatus: resolveBackgroundTaskEffectiveStatus({
+					taskStatus: status as BackgroundTaskRecord["status"],
+					currentNarratorStatus: row.status,
+					currentNarratorIsBackground: row.isBackground,
+					currentNarratorBackgroundStatus: row.backgroundStatus,
+					currentNarratorSubstatus: row.substatus,
+					currentNarratorErrorMessage: row.errorMessage,
+					activeChildTaskCount: childCounts.get(row.id) ?? 0,
+				}),
+			});
+			if (isBackgroundTaskActiveStatus(effectiveStatus as BackgroundTaskEffectiveStatus)) {
+				counts.set(row.parentNarratorId, (counts.get(row.parentNarratorId) ?? 0) + 1);
+			}
+		}
+
+		// Independent caps prevent long-lived services from hiding active work.
+		for (const parentId of ids) {
+			const activeWorkCount = Math.min(counts.get(parentId) ?? 0, BACKGROUND_TASK_ACTIVE_LIMIT);
+			const activeServiceCount = Math.min(
+				services.get(parentId) ?? 0,
+				BACKGROUND_TASK_ACTIVE_LIMIT,
+			);
+			result.set(parentId, {
+				activeCount: activeWorkCount + activeServiceCount,
+				activeWorkCount,
+				activeServiceCount,
+			});
+		}
+		return result;
 	}
 
 	/** Load bounded, already-maintained active IDs; never rank historical agent rows. */

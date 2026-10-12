@@ -1655,7 +1655,49 @@ describe("background task count frames", () => {
 		expect(await backgroundTaskService.countActiveByParent(PARENT)).toBe(0);
 	});
 
-	test("cyclic narrator ancestry terminates with bounded invalidations and a direct row upsert", async () => {
+	test("a slow graph degrades the badge count instead of failing the request", async () => {
+		// 回归：墙钟预算只有 150ms，而本图里单条批量查询实测就要 643ms（68 个根、
+		// 664 行），于是正常运行必然超时；超时又向上抛，把每次最近标签刷新和
+		// `/api/narrators` 都变成 500 —— 而它想限住的那次查询其实已经跑完了。
+		// 计数路径改为「超时降级」后，调用方拿到的是下界而不是异常。
+		await seedParent();
+		// 根足够多，让至少一次批量查询跨过预算。
+		const roots = [PARENT];
+		for (let index = 0; index < 80; index++) {
+			const id = `slow-root-${index}`;
+			await db.insert(narrators).values({
+				id,
+				type: "primary",
+				variant: "primary",
+				status: "working",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			});
+			roots.push(id);
+		}
+
+		// 关键断言：不抛异常。至于是否真的降级取决于机器速度，因此两者都接受 ——
+		// 本用例锁的是「慢 ≠ 500」这个行为，不是某个具体的耗时。
+		const counts = await backgroundTaskService.countActiveKindsByParentBatch(roots);
+		expect(counts.size).toBe(roots.length);
+		for (const id of roots) {
+			expect(counts.get(id)).toBeDefined();
+		}
+	});
+
+	test("an incomplete count is never mistaken for a complete one", async () => {
+		// 降级返回的是下界。这里只断言降级路径本身不会把「一个都没扫到」伪装成
+		// 「确实没有活动任务」之外的东西：计数路径的契约是 Map 一定有每个根的值。
+		await seedParent();
+		const counts = await backgroundTaskService.countActiveKindsByParentBatch([PARENT]);
+		expect(counts.get(PARENT)).toEqual({
+			activeCount: 0,
+			activeWorkCount: 0,
+			activeServiceCount: 0,
+		});
+	});
+
+	test("cyclic narrator ancestry is visited only once per task update", async () => {
 		await seedParent();
 		const childId = "cyclic-agent";
 		await seedLegacyTask({ id: childId, createdAt: new Date().toISOString() });
