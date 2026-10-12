@@ -49,6 +49,7 @@ import type {
 } from "../lib/agent/types";
 import { logger } from "../lib/logger";
 import { pathsEqualForOS } from "../lib/platform-path";
+import { settings } from "../lib/settings";
 import type { EventHooks } from "./narrator-event-handler";
 import {
 	abandonTreeSnapshot,
@@ -293,6 +294,11 @@ export function buildTreeSnapshotEventHooks(
 		// writes the tool inputs do not describe (Bash, build scripts, editors).
 		onSnapshotBefore: async (toolUseId, toolName, input) => {
 			if (!isFileMutation(toolName, input)) return;
+			// 整树快照开关关闭时，任何与捕获相关的工作都不该发生——包括"记录另一个 Bash
+			// 正在跑"这类只为捕获服务的窗口簿记。此前窗口登记在 `captureSessionTree` 的
+			// 开关判断之前，于是开关关闭后每秒仍在刷 `Bash tree capture skipped`
+			// （生产日志 672 条 / 5 小时），纯噪音，还淹没有用信号。
+			if (!settings.chapters.treeSnapshotsEnabled) return;
 			// Write/Edit can name their target up front, which is what lets the
 			// resulting tree delta be attributed in a shared worktree. Bash cannot,
 			// so it declares nothing and its set is derived instead.
