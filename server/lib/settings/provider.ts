@@ -690,7 +690,14 @@ function normalizeModelReference(model: string | null | undefined): string | nul
 	return trimmed;
 }
 
-function isMetaModelReference(model: string): boolean {
+/**
+ * 是否为「元引用」而非具体模型。
+ *
+ * `__default__` / `__summary__` / `__parent__` 以及 `provider:__default__` 这类写法里，
+ * 冒号前的部分不是提供商前缀而是哨兵，聚合引用 `__agg__:…` 同理。判断「模型引用的提供商
+ * 前缀是否已失效」时必须先用它豁免，否则元引用会被当成未知提供商前缀误删。
+ */
+export function isMetaModelReference(model: string): boolean {
 	return (
 		model === FOLLOW_PARENT_MODEL ||
 		isFollowDefaultModelValue(model) ||

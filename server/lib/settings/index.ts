@@ -55,7 +55,8 @@ import { loadSpeechSettings } from "../speech-settings";
 import { settingsUnreadable } from "../startup-status/startup-problems";
 import { normalizeCustomApiProviderSettings } from "./custom-api-providers";
 import { DEFAULTS } from "./defaults";
-import { _bindSettings } from "./provider";
+import { normalizeModelContextWindows } from "./model-context-windows";
+import { _bindSettings, isMetaModelReference } from "./provider";
 import {
 	absorbProviderKeys,
 	hydrateProviderKeys,
@@ -853,6 +854,10 @@ export function purgeStaleAgentModelRefs(
 ): boolean {
 	const isStale = (val: string | undefined): boolean => {
 		if (!val) return false;
+		// 元引用（__default__ / __summary__ / __parent__ / provider:__default__ / __agg__:…）
+		// 冒号前的部分不是提供商前缀，必须豁免。否则每次加载设置都会把「跟随默认模型」判定为
+		// 失效引用并清空 —— 摘要模型正是因此反复丢失。
+		if (isMetaModelReference(val)) return false;
 		const prefix = val.split(":")[0];
 		return !!prefix && isPrefixStale(prefix);
 	};

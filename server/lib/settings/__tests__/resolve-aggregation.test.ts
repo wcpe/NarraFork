@@ -206,6 +206,38 @@ describe("resolveAggregation", () => {
 		}
 	});
 
+	test("meta model references survive a purge that declares every prefix stale", () => {
+		// 回归：`__default__` / `provider:__default__` 冒号前的部分不是提供商前缀，而是
+		// 「跟随默认模型」哨兵；`__summary__` 与聚合引用 `__agg__:…` 同理。它们曾被误判为
+		// 失效前缀，导致每次加载设置都清空摘要模型。
+		for (const value of [
+			"__default__",
+			"openai:__default__",
+			"__summary__",
+			"any-provider:__summary__",
+			"__agg__:someAgg",
+		]) {
+			const draft = structuredClone(DEFAULTS);
+			draft.agent.summaryModel = value;
+			draft.agent.translationModel = value;
+			draft.agent.promptOptimizeModel = value;
+			draft.agent.subagentModels.explore = value;
+
+			// 即便调用方声明「所有前缀都失效」，元引用也必须原样保留且不算改动。
+			expect(purgeStaleAgentModelRefs(draft, () => true)).toBe(false);
+			expect(draft.agent.summaryModel).toBe(value);
+			expect(draft.agent.translationModel).toBe(value);
+			expect(draft.agent.promptOptimizeModel).toBe(value);
+			expect(draft.agent.subagentModels.explore).toBe(value);
+		}
+
+		// 反向保护：真正失效的提供商前缀仍必须被清理，豁免不得扩大化。
+		const stale = structuredClone(DEFAULTS);
+		stale.agent.summaryModel = "removed:model";
+		expect(purgeStaleAgentModelRefs(stale, (prefix) => prefix === "removed")).toBe(true);
+		expect(stale.agent.summaryModel).toBe("");
+	});
+
 	test("returns null when every member's provider is disabled", () => {
 		setAggregation({
 			name: "Test",
