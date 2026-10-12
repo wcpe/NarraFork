@@ -3,6 +3,7 @@ import { logger } from "../logger";
 import { envWithAmbientProxy } from "../net/proxy-env";
 import { WorkerHandle } from "../worker-runtime/lifecycle";
 import { TaskQueue } from "../worker-runtime/queue";
+import { settings } from "../settings";
 import type { IFileChange } from "./types";
 import {
 	WATCHER_WORKER_FLAG,
@@ -101,8 +102,20 @@ const WORKER_RESTART_DELAY_MS = 800;
 let nativeWatcherDisabledLogged = false;
 let requestCounter = 0;
 
+/**
+ * 原生 watcher 是否启用。
+ *
+ * 环境变量 `NARRAFORK_ENABLE_NATIVE_WATCHER=1` 优先级最高（无人值守部署/免 UI）。
+ * 否则读 `settings.watcher.nativeEnabled`——该开关在启动期读取，修改后需重启生效。
+ * settings 读取失败时按“关闭”处理：轮询回退仍然可用，宁可保守不可崩溃。
+ */
 export function isNativeWatcherEnabled(): boolean {
-	return process.env[ENABLE_NATIVE_WATCHER_ENV] === "1";
+	if (process.env[ENABLE_NATIVE_WATCHER_ENV] === "1") return true;
+	try {
+		return settings.watcher?.nativeEnabled === true;
+	} catch {
+		return false;
+	}
 }
 
 function nextRequestId(prefix: string): string {

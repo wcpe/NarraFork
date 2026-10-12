@@ -119,7 +119,12 @@ export async function runDevAll(
 		signal?.throwIfAborted();
 		const backendEnv = options.production
 			? { ...env, NODE_ENV: "production" }
-			: devAllBackendEnv(env);
+			: {
+					...devAllBackendEnv(env),
+					// 关掉 5 秒轮询能避免大型仓库上反复跑整树 git status。设置页的
+					// settings.watcher.nativeEnabled 也能开，但环境变量优先级更高。
+					NARRAFORK_ENABLE_NATIVE_WATCHER: "1",
+				};
 		if (options.production && options.frontendDev)
 			backendEnv.NF_SQL_TRACE = env.NF_SQL_TRACE || "summary";
 		const backendCommand = useFrozenRuntime
@@ -134,12 +139,8 @@ export async function runDevAll(
 		const running: Child[] = [backend];
 		if (!options.production || options.frontendDev) {
 			const frontendEnv = options.production
-				? {
-						...env,
-						VITE_PORT: env.VITE_PORT || DEFAULT_DEV_FRONTEND_PORT,
-						BACKEND_PORT: env.PORT || DEV_ALL_BACKEND_PORT,
-					}
-				: { ...env };
+				? { ...env, VITE_PORT: env.VITE_PORT || "41221", BACKEND_PORT: env.PORT || "7778" }
+				: { ...env, VITE_PORT: env.VITE_PORT || "7777", BACKEND_PORT: env.PORT || "7779" };
 			running.push(
 				start(
 					[
