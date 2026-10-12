@@ -90,3 +90,15 @@ export function legacyTreeSnapshotKey(deviceId: string, worktreePath: string): s
 export function legacyTreeSnapshotPhysicalDir(deviceId: string, worktreePath: string): string {
 	return physicalDirForKey(legacyTreeSnapshotKey(deviceId, worktreePath));
 }
+
+/**
+ * 影子仓库的物理目录名（`tree-snapshots/<name>`）。
+ *
+ * 与 {@link treeSnapshotPhysicalDir} 共用同一推导：清理逻辑要靠它把数据库引用映射回
+ * 磁盘目录，出现第二份实现就会在两边悄悄不一致。
+ */
+export function treeSnapshotPhysicalDirName(deviceId: string, worktreePath: string): string {
+	return physicalDirForKey(treeSnapshotKey(deviceId, worktreePath)).slice(
+		"tree-snapshots/".length,
+	);
+}

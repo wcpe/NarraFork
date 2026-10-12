@@ -446,7 +446,11 @@ describe("narrator worktree protection and storage cleanup", () => {
 			status: "clear",
 		});
 		// The storage page's "worktrees" target.
-		expect(await storageService.repackTreeSnapshots()).toEqual({ removed: 0, freedBytes: 0 });
+		expect(await storageService.cleanupOrphanedWorktrees()).toEqual({
+			removed: 0,
+			freedBytes: 0,
+		});
+
 		expect(await readFile(join(clean, "tracked.txt"), "utf8")).toBe("initial\n");
 		await assertDirty(dirtyPath);
 		expect(await Bun.file(join(unknown, "tracked.txt")).exists()).toBe(true);

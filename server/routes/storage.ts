@@ -109,7 +109,14 @@ storageRoutes.get("/cached", requireAdmin, (c) => {
 });
 
 const cleanupTargetSchema = z.object({
-	target: z.enum(["uploads", "chatAttachments", "shares", "worktrees", "containers"]),
+	target: z.enum([
+		"uploads",
+		"chatAttachments",
+		"shares",
+		"worktrees",
+		"treeSnapshots",
+		"containers",
+	]),
 });
 
 const databaseCleanupTargetSchema = z.enum([
@@ -155,7 +162,11 @@ storageRoutes.post("/cleanup", requireAdmin, async (c) => {
 			return c.json({ ok: true, ...result });
 		}
 		case "worktrees": {
-			const result = await storageService.repackTreeSnapshots();
+			const result = await storageService.cleanupOrphanedWorktrees();
+			return c.json({ ok: true, ...result });
+		}
+		case "treeSnapshots": {
+			const result = await storageService.cleanupOrphanedTreeSnapshots();
 			return c.json({ ok: true, ...result });
 		}
 		case "containers": {

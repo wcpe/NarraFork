@@ -832,7 +832,13 @@ export function useRuntimeMaintenanceCapability(): typeof RUNTIME_MAINTENANCE_CA
 
 // === storage ===
 
-type StorageCleanupTarget = "uploads" | "chatAttachments" | "shares" | "worktrees" | "containers";
+type StorageCleanupTarget =
+	| "uploads"
+	| "chatAttachments"
+	| "shares"
+	| "worktrees"
+	| "treeSnapshots"
+	| "containers";
 
 type StorageCleanupRuntimeCapability = {
 	supported: boolean;
@@ -875,6 +881,7 @@ const STORAGE_CAPABILITY: StorageCapability = Object.freeze({
 		chatAttachments: SUPPORTED,
 		shares: SUPPORTED,
 		worktrees: SUPPORTED,
+		treeSnapshots: SUPPORTED,
 		containers: SUPPORTED,
 	}),
 });
@@ -947,6 +954,7 @@ const STORAGE_CLEANUP_OPERATION_CAPABILITIES: Record<
 	shares: Object.freeze({ supported: true, route: "storage" }),
 	containers: Object.freeze({ supported: true, route: "storage" }),
 	worktrees: Object.freeze({ supported: true, route: "storage" }),
+	treeSnapshots: Object.freeze({ supported: true, route: "storage" }),
 });
 
 export function useStorageCleanupOperationCapabilities(): typeof STORAGE_CLEANUP_OPERATION_CAPABILITIES {

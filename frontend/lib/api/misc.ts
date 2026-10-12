@@ -1701,11 +1701,16 @@ export const miscApi = {
 			method: "POST",
 			body: JSON.stringify(categories ? { categories } : {}),
 		}),
-	cleanupStorage: (target: "uploads" | "chatAttachments" | "shares" | "worktrees" | "containers") =>
+	// treeSnapshots 是本发行版新增的清理目标（影子仓库 / 孤儿仓库）。
+	cleanupStorage: (
+		target: "uploads" | "chatAttachments" | "shares" | "worktrees" | "treeSnapshots" | "containers",
+	) =>
 		request<{
 			ok: boolean;
 			removed?: number;
 			freedBytes?: number;
+			repacked?: number;
+			skipped?: number;
 			success?: boolean;
 			output?: string;
 			supported?: boolean;

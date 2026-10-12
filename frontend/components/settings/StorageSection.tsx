@@ -158,8 +158,10 @@ const STALE_SESSION_DAY_OPTIONS = ["30", "90", "180", "365"];
 
 interface CleanupTarget {
 	key: string;
-	target: "uploads" | "chatAttachments" | "shares" | "worktrees" | "containers";
+	target: "uploads" | "chatAttachments" | "shares" | "worktrees" | "treeSnapshots" | "containers";
 	labelKey: string;
+	// 可选的补充说明文案键：仅在有额外说明需求的清理项上填写
+	descKey?: string;
 }
 
 const CLEANUP_TARGETS: CleanupTarget[] = [
@@ -171,6 +173,12 @@ const CLEANUP_TARGETS: CleanupTarget[] = [
 	},
 	{ key: "shares", target: "shares", labelKey: "storageCleanupShares" },
 	{ key: "worktrees", target: "worktrees", labelKey: "storageCleanupWorktrees" },
+	{
+		key: "treeSnapshots",
+		target: "treeSnapshots",
+		labelKey: "storageCleanupTreeSnapshots",
+		descKey: "storageCleanupTreeSnapshotsDesc",
+	},
 	{ key: "containers", target: "containers", labelKey: "storageCleanupContainers" },
 ];
 
@@ -571,6 +579,16 @@ export function StorageSection({ refreshToken = 0 }: { refreshToken?: number }) 
 				if (target.target === "containers") {
 					notifications.show({
 						message: t("storageCleanupContainersSuccess"),
+						color: "green",
+					});
+				} else if (target.target === "treeSnapshots") {
+					// 快照清理返回的是 删除/repack/跳过 三个计数，而非 removed/freedBytes。
+					notifications.show({
+						message: t("storageCleanupTreeSnapshotsSuccess", {
+							removed: res.removed ?? 0,
+							repacked: res.repacked ?? 0,
+							skipped: res.skipped ?? 0,
+						}),
 						color: "green",
 					});
 				} else if (res.removed !== undefined && res.freedBytes !== undefined) {

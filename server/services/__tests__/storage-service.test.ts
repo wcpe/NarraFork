@@ -6,7 +6,7 @@ import { settings } from "../../lib/settings";
 import * as spawn from "../../lib/spawn";
 import {
 	buildReferencedUploadOwnerIds,
-	repackTreeSnapshots,
+	cleanupOrphanedWorktrees,
 	storageService,
 } from "../storage-service";
 import { treeSnapshotPhysicalDir } from "../tree-snapshot-paths";
@@ -52,7 +52,7 @@ describe("local snapshot maintenance disabled", () => {
 		const gc = spyOn(worktreeTreeSnapshot, "gcAll").mockRejectedValue(new Error("must not run"));
 		const git = spyOn(spawn, "safeSpawn");
 		try {
-			expect(await repackTreeSnapshots()).toEqual({ removed: 0, freedBytes: 0 });
+			expect(await cleanupOrphanedWorktrees()).toEqual({ removed: 0, freedBytes: 0 });
 			expect(gc).not.toHaveBeenCalled();
 			expect(git).not.toHaveBeenCalled();
 			expect(await readFile(marker, "utf8")).toBe("historical content");

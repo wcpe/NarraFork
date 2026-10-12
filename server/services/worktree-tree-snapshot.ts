@@ -66,6 +66,7 @@ import { AsyncMutex } from "../lib/async-mutex";
 import { canWriteOptionalDiskData, DiskSpaceError, guardDiskWrite } from "../lib/disk-safety";
 import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
+import { settings } from "../lib/settings";
 import { getNarraforkPath } from "../lib/narrafork-home";
 import { pathsEqualForOS } from "../lib/platform-path";
 import { safeSpawn } from "../lib/spawn";
@@ -78,6 +79,7 @@ import {
 	snapshotPathIdentity,
 	treeSnapshotKey,
 } from "./tree-snapshot-paths";
+import { treeSnapshotPhysicalDirName } from "./tree-snapshot-paths";
 
 export { treeSnapshotKey } from "./tree-snapshot-paths";
 
@@ -1156,6 +1158,105 @@ async function recordTreeHash(
 }
 
 /**
+ * 收集当前仍被引用的影子仓库目录名集合。
+ *
+ * 判定"孤儿"的依据必须与 {@link isShadowRepoClaimed}（`destroy` 的守卫）一致，否则
+ * 清理会删掉守卫刻意保留的仓库：
+ *   - `chapters.snapshotShadowKey` 以 `treeSnapshotKey` 的原样形式存储，可直接解析出
+ *     `deviceId` + `worktreePath` 再算目录名；
+ *   - 章节的活跃 `worktreePath`（含 raw 与 normalized 两种拼写）同样导出目录名；
+ *   - `worktree_tree_snapshots` 自身的行也是引用——这些树是各次捕获的历史，删掉仓库会
+ *     让回退变成"快照缺失"，因此一并计入存活集合。
+ *
+ * 任何一步读取失败都向上抛出，由调用方按"保守保留"处理。
+ */
+async function collectReferencedShadowKeys(): Promise<Set<string>> {
+	const keys = new Set<string>();
+
+	const add = (deviceId: string | null | undefined, worktreePath: string | null | undefined) => {
+		if (!deviceId || !worktreePath) return;
+		keys.add(treeSnapshotPhysicalDirName(deviceId, worktreePath));
+	};
+
+	const chapterRows = await db
+		.select({
+			shadowKey: chapters.snapshotShadowKey,
+			worktreePath: chapters.worktreePath,
+		})
+		.from(chapters)
+		.all();
+	for (const row of chapterRows) {
+		if (row.shadowKey) {
+			const separator = row.shadowKey.indexOf("\u0000");
+			if (separator > 0) {
+				add(row.shadowKey.slice(0, separator), row.shadowKey.slice(separator + 1));
+			}
+		}
+		if (row.worktreePath) {
+			add(LOCAL_DEVICE_ID, row.worktreePath);
+			add(LOCAL_DEVICE_ID, normalizePathForComparison(row.worktreePath));
+		}
+	}
+
+	const snapshotRows = await db
+		.select({
+			deviceId: worktreeTreeSnapshots.deviceId,
+			worktreePath: worktreeTreeSnapshots.worktreePath,
+		})
+		.from(worktreeTreeSnapshots)
+		.all();
+	for (const row of snapshotRows) add(row.deviceId, row.worktreePath);
+
+	return keys;
+}
+
+/**
+ * Run a three-way tree merge without taking the shadow lock.
+ *
+ * `--no-messages -z` yields the most stable shape to parse: the merged tree hash,
+ * then one NUL-terminated path per conflicted file. Without `-z` the paths are
+ * newline-separated (unsafe for paths containing newlines) and the human-readable
+ * message block is locale-dependent.
+ *
+ * `base` may be null, which omits `--merge-base` and lets git find the merge base
+ * itself by walking the commits' ancestry. That only works for *commits*: bare
+ * trees have no ancestry, so the rollback path always passes an explicit base while
+ * the snapshot-DAG path relies on git's own computation. Getting this base wrong is
+ * what produces spurious conflicts, so deferring to git is strictly safer wherever
+ * a real DAG exists.
+ *
+ * Exit 0 means a clean merge, 1 means conflicts, anything else is a real failure.
+ */
+async function mergeTreeUnlocked(
+	dir: string,
+	worktreePath: string,
+	base: string | null,
+	ours: string,
+	theirs: string,
+): Promise<TreeMergeResult> {
+	return mergeGitTrees({
+		gitDir: dir,
+		worktreePath,
+		base,
+		ours,
+		theirs,
+		config: SHADOW_CONFIG_ENTRIES,
+	});
+}
+
+/** Outcome of reversing a set of segments out of the current workspace state. */
+export interface SegmentReversalPlan {
+	/** Workspace state the reversal was computed from. */
+	currentTree: string;
+	/** Tree that results from reversing every segment. Equals `currentTree` when nothing changed. */
+	mergedTree: string;
+	/** Paths git could not merge automatically; non-empty means the plan is not applicable. */
+	conflicts: string[];
+	/** Paths that differ between `currentTree` and `mergedTree`. */
+	changedPaths: string[];
+}
+
+/**
  * Split arguments into invocations bounded by both count and byte size.
  *
  * A single git call carrying thousands of paths risks exceeding the platform's
@@ -1720,6 +1821,55 @@ function shadowDirHasContent(dir: string): boolean {
 	return hasEntries(resolve(dir, "refs", "nf")) || existsSync(resolve(dir, "packed-refs"));
 }
 
+/**
+ * 自动 repack 的状态。
+ *
+ * 影子仓库设了 `gc.auto=0`（防止 `add -A` 触发意外 gc），所以对象只在显式 `gc` 时
+ * 合并。长期使用会累积数十万个松散对象文件，拖慢任何目录遍历。这里按"捕获次数"计数
+ * 触发：达到阈值且设置开启时，在后台（不阻塞捕获返回）对该仓库执行一次
+ * `gc --no-prune`，并记录时间戳避免对同一仓库短时间重复触发。
+ */
+const AUTO_GC_EVERY_N_CAPTURES = 25;
+const AUTO_GC_COOLDOWN_MS = 10 * 60 * 1000;
+const autoGcCaptureCounts = new Map<string, number>();
+const autoGcLastRun = new Map<string, number>();
+const autoGcInFlight = new Set<string>();
+
+function maybeScheduleAutoGc(dir: string): void {
+	try {
+		if (settings.chapters?.treeSnapshotsAutoGc !== true) return;
+		const count = (autoGcCaptureCounts.get(dir) ?? 0) + 1;
+		autoGcCaptureCounts.set(dir, count);
+		if (count < AUTO_GC_EVERY_N_CAPTURES) return;
+		const last = autoGcLastRun.get(dir) ?? 0;
+		if (Date.now() - last < AUTO_GC_COOLDOWN_MS) return;
+		if (autoGcInFlight.has(dir)) return;
+
+		autoGcCaptureCounts.set(dir, 0);
+		autoGcLastRun.set(dir, Date.now());
+		autoGcInFlight.add(dir);
+		void (async () => {
+			try {
+				if (!existsSync(resolve(dir, "HEAD"))) return;
+				await acquireShadowStructural(dir, async () => {
+					const result = await runGit(["gc", "--no-prune", "--quiet"], dir, dir);
+					if (result.exitCode !== 0) {
+						logger.warn("Tree snapshot auto-gc failed", { dir, stderr: result.stderr });
+					} else {
+						logger.debug("Tree snapshot auto-gc completed", { dir });
+					}
+				});
+			} catch (error) {
+				logger.warn("Tree snapshot auto-gc errored", { dir, error: String(error) });
+			} finally {
+				autoGcInFlight.delete(dir);
+			}
+		})();
+	} catch {
+		// 自动 gc 是纯优化，任何失败都不得影响捕获路径。
+	}
+}
+
 export const worktreeTreeSnapshot = {
 	/**
 	 * Capture the current worktree state and return its tree hash.
@@ -1746,13 +1896,15 @@ export const worktreeTreeSnapshot = {
 		// preempted); a caller without one is a direct capture and must not queue
 		// behind a background scan for minutes.
 		const preempted = opts?.signal ? false : preemptWarmCapture(dir);
-		return shadowLock.acquire(dir, async () => {
+		const hash = await shadowLock.acquire(dir, async () => {
 			if (preempted) removeLeftoverIndexLockAfterPreemption(dir);
 			return captureUnlocked(dir, worktreePath, deviceId, {
 				gitTimeoutMs: opts?.gitTimeoutMs,
 				signal: opts?.signal,
 			});
 		});
+		maybeScheduleAutoGc(dir);
+		return hash;
 	},
 
 	/**
@@ -2085,5 +2237,76 @@ export const worktreeTreeSnapshot = {
 				}
 			});
 		}
+	},
+
+	/**
+	 * 清理 `~/.narrafork/tree-snapshots` 下的影子仓库。
+	 *
+	 * 两类动作：
+	 *   1. 删除**无任何引用**的孤儿仓库——既没有 `worktree_tree_snapshots` 行，也没有
+	 *      章节的 `snapshotShadowKey` / `worktreePath` 指向它。这些是纯派生物，删除不影响
+	 *      任何回退能力。判定失败时保守保留。
+	 *   2. 对存活仓库执行 repack（语义等价于 {@link gcAll}）——这才是文件数问题的解法：
+	 *      每次捕获都写松散对象，长期使用会累积数十万个文件（实测单仓库 10 万+），repack
+	 *      后合并成 pack，目录遍历恢复正常。
+	 *
+	 * 刻意**不**删除"仅有 `worktree_tree_snapshots` 行、但已无章节引用"的仓库：那些行是
+	 * 各次捕获的树引用，删掉仓库会让历史回退变成"快照缺失"（见 {@link gcAll} 的注释）。
+	 * 需要彻底释放时应由操作者显式清空快照记录后再删除。
+	 */
+	async cleanupOrphanedShadowRepos(): Promise<{
+		removed: number;
+		repacked: number;
+		skipped: number;
+	}> {
+		if (!existsSync(SHADOW_ROOT)) return { removed: 0, repacked: 0, skipped: 0 };
+
+		const referenced = await collectReferencedShadowKeys();
+		let removed = 0;
+		let repacked = 0;
+		let skipped = 0;
+
+		for (const entry of readdirSync(SHADOW_ROOT, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			const dir = resolve(SHADOW_ROOT, entry.name);
+
+			if (!referenced.has(entry.name)) {
+				// 孤儿：无引用，直接删目录。仍需串行化，避免与刚启动的捕获竞争。
+				try {
+					await acquireShadowStructural(dir, async () => {
+						rmSync(dir, { recursive: true, force: true });
+					});
+					removed++;
+				} catch (error) {
+					skipped++;
+					logger.warn("Failed to remove orphaned tree-snapshot repository", {
+						dir,
+						error: String(error),
+					});
+				}
+				continue;
+			}
+
+			// 存活：repack。`--no-prune` 保持 gcAll 的既有语义（不删除不可达对象）。
+			if (!existsSync(resolve(dir, "HEAD")) && !(await repairShadowHead(dir))) {
+				skipped++;
+				continue;
+			}
+			try {
+				await acquireShadowStructural(dir, async () => {
+					const result = await runGit(["gc", "--no-prune", "--quiet"], dir, dir);
+					if (result.exitCode !== 0) throw new Error(result.stderr || "git gc failed");
+				});
+				repacked++;
+			} catch (error) {
+				skipped++;
+				logger.warn("Failed to repack tree-snapshot repository", {
+					dir,
+					error: String(error),
+				});
+			}
+		}
+
+		return { removed, repacked, skipped };
 	},
 };

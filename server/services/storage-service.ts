@@ -1214,7 +1214,7 @@ export async function cleanupAllShares(): Promise<{ removed: number; freedBytes:
  * by removed chapters have no owner record, and deleting one would lose whatever it
  * still holds.
  */
-export async function repackTreeSnapshots(): Promise<{
+export async function cleanupOrphanedWorktrees(): Promise<{
 	removed: number;
 	freedBytes: number;
 }> {
@@ -1245,6 +1245,23 @@ export async function pruneContainerImages(): Promise<{ success: boolean; output
 	}
 }
 
+/**
+ * 清理整树快照影子仓库（`~/.narrafork/tree-snapshots`）。
+ *
+ * 删除无任何引用的孤儿仓库，并对存活仓库 repack（把数十万松散对象合并成 pack）。
+ * 这是纯派生数据，删除只影响孤儿仓库；存活仓库的内容一个字节都不会丢。
+ */
+export async function cleanupOrphanedTreeSnapshots(): Promise<{
+	removed: number;
+	repacked: number;
+	skipped: number;
+}> {
+	const result = await worktreeTreeSnapshot.cleanupOrphanedShadowRepos();
+	// 快照体积变了，下次存储扫描必须重新测量。
+	cachedResult = null;
+	return result;
+}
+
 export const storageService = {
 	getCachedScanResult,
 	invalidateStorageCache,
@@ -1252,6 +1269,8 @@ export const storageService = {
 	cleanupOrphanedUploads,
 	cleanupOrphanedChatAttachments,
 	cleanupAllShares,
-	repackTreeSnapshots,
+	cleanupOrphanedWorktrees,
+	cleanupOrphanedTreeSnapshots,
+
 	pruneContainerImages,
 };
