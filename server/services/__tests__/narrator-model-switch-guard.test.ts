@@ -62,7 +62,10 @@ const adapter: ProviderAdapter = {
 		throw new Error("This guard test must not generate history");
 	},
 };
-const unregister = registerExternalProviderResolver((name) => (name === PROVIDER ? adapter : null));
+const unregister = registerExternalProviderResolver({
+	resolve: (prefix) => (prefix === PROVIDER ? adapter : null),
+	listReadiness: () => [],
+});
 
 let broadcasts: Array<Record<string, unknown>> = [];
 let narratorSeq = 0;

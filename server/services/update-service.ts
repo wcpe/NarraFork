@@ -18,6 +18,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { inArray } from "drizzle-orm";
 import { type GithubPatchStep, MAX_RELEASE_BINARY_BYTES } from "../../shared/release-patch";
@@ -43,7 +44,12 @@ import { logger } from "../lib/logger";
 import { managerChildTokenEnv } from "../lib/manager-token";
 import { getNarraforkPath } from "../lib/narrafork-home";
 import { envWithAmbientProxy } from "../lib/net/proxy-env";
-import { createUpdateFetchContext, type UpdateFetchContext } from "../lib/net/update-fetch";
+import {
+	createUpdateFetchContext,
+	fetchUpdateWithTimeout as fetchWithTimeout,
+	readUpdateJson,
+	type UpdateFetchContext,
+} from "../lib/net/update-fetch";
 import { replacementLaunchArgs, spawnReplacementProcess } from "../lib/replacement-launch";
 import { IS_LOCAL_RUNTIME, isCompiledRuntime } from "../lib/runtime-target";
 import {
@@ -56,6 +62,7 @@ import { settings } from "../lib/settings";
 import { DEFAULT_GITHUB_REPOSITORY } from "../lib/settings/update-source";
 import { isTrustedUpdateServerUrl } from "../lib/update-server-url";
 import { APP_VERSION, BUILD_PLATFORM } from "../lib/version";
+import { applyZstdPatchToFile, type ZstdPatchMeta } from "../lib/zstd-patch";
 import {
 	createGithubUpdateDeadline,
 	downloadGithubUpdateToFile,
@@ -338,6 +345,60 @@ function isPathInsideDirectory(childPath: string, parentPath: string): boolean {
 	return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
 }
 
+/** Small JSON metadata: a slow server here should fail fast rather than hang the SSE stream. */
+const METADATA_FETCH_TIMEOUT_MS = 30_000;
+/** Patch payloads can legitimately take a while on a slow link, but never forever. */
+const PAYLOAD_FETCH_TIMEOUT_MS = 15 * 60_000;
+/** Wall-clock budget for one zstd reconstruction. */
+const PATCH_APPLY_TIMEOUT_MS = 10 * 60_000;
+/** Absolute ceiling on one patch payload, independent of what the server announces. */
+const MAX_PATCH_BYTES = 512 * 1024 * 1024;
+/** Tolerance over the announced patch size before a download is rejected. */
+const PATCH_SIZE_SLACK = 1.25;
+
+/**
+ * Stream a response body to disk with a byte ceiling.
+ *
+ * `arrayBuffer()` would let the server decide how much memory this process allocates, so the
+ * body is written incrementally and aborted as soon as it exceeds `maxBytes`.
+ */
+async function streamResponseToFile(
+	response: Response,
+	filePath: string,
+	options: { maxBytes: number; onProgress?: (bytesWritten: number) => void },
+): Promise<number> {
+	const declaredLength = Number(response.headers.get("content-length") ?? 0);
+	if (Number.isFinite(declaredLength) && declaredLength > options.maxBytes) {
+		throw new Error(
+			`Update payload declares ${declaredLength} bytes, over the ${options.maxBytes}-byte limit`,
+		);
+	}
+	if (!response.body) throw new Error("Update payload response had no body");
+
+	const handle = await open(filePath, "w");
+	let written = 0;
+	try {
+		const reader = response.body.getReader();
+		try {
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				written += value.byteLength;
+				if (written > options.maxBytes) {
+					throw new Error(`Update payload exceeded the ${options.maxBytes}-byte limit`);
+				}
+				await handle.write(value);
+				options.onProgress?.(written);
+			}
+		} finally {
+			await reader.cancel().catch(() => {});
+		}
+	} finally {
+		await handle.close();
+	}
+	return written;
+}
+
 function safeUnlink(filePath: string): void {
 	try {
 		if (existsSync(filePath)) unlinkSync(filePath);
@@ -491,6 +552,237 @@ export function __resolveSameOriginUrlForTests(
 	return resolveSameOriginUrl(serverBase, candidate);
 }
 
+<<<<<<< HEAD
+=======
+function resolveSameOriginPatchUrls(
+	serverBase: string,
+	step: { url: string; metaUrl: string },
+): { url: string; metaUrl: string } | null {
+	const url = resolveSameOriginUrl(serverBase, step.url);
+	const metaUrl = resolveSameOriginUrl(serverBase, step.metaUrl);
+	if (!url || !metaUrl) return null;
+	return { url, metaUrl };
+}
+
+/**
+ * 归一化用于补丁基线匹配的版本号。
+ *
+ * 更新服务端按纯语义化版本号定位并命名补丁（补丁文件名里的 fromVersion 也是纯版本号），
+ * 而 APP_VERSION 是编译期注入值，可能带构建元数据（如 "0.8.3+92c09a0f"）。若直接做
+ * 字符串比较，补丁会被误判为不适用于当前版本，更新流程将跳过补丁策略并报
+ * "No applicable update strategy"。剥离 "v" 前缀与 "+构建元数据"（含被 URL 解析成
+ * 空格的形态）后再比较。
+ */
+function normalizePatchVersion(version: string): string {
+	const withoutPrefix = version.startsWith("v") ? version.slice(1) : version;
+	const cutIndex = withoutPrefix.search(/[+\s]/);
+	return cutIndex === -1 ? withoutPrefix : withoutPrefix.slice(0, cutIndex);
+}
+
+/** Resolve a patch chain, dropping the whole chain when any step leaves the server origin. */
+/** V2 API response from the update server */
+interface V2CheckResponse {
+	updateAvailable: boolean;
+	currentVersion?: string;
+	version?: string;
+	releaseDate?: string;
+	releaseNotes?: string | Record<string, string>;
+	platform?: string;
+	file?: {
+		filename: string;
+		size: number;
+		sha512: string;
+	};
+	zstdPatch?: {
+		fromVersion: string;
+		patchSize: number;
+		url: string;
+		metaUrl: string;
+	} | null;
+	patchChain?: Array<{
+		fromVersion: string;
+		toVersion: string;
+		patchSize: number;
+		url: string;
+		metaUrl: string;
+	}> | null;
+	releaseNotesPerVersion?: Array<{
+		version: string;
+		releaseDate: string;
+		releaseNotes?: string | Record<string, string>;
+	}>;
+}
+
+function resolveSameOriginPatchChain(
+	serverBase: string,
+	chain: Array<{
+		fromVersion: string;
+		toVersion: string;
+		patchSize: number;
+		url: string;
+		metaUrl: string;
+	}>,
+): NonNullable<ReleaseInfo["_v2"]>["patchChain"] {
+	const resolved: NonNullable<NonNullable<ReleaseInfo["_v2"]>["patchChain"]> = [];
+	for (const step of chain) {
+		const urls = resolveSameOriginPatchUrls(serverBase, step);
+		if (!urls) return undefined;
+		resolved.push({ ...step, ...urls });
+	}
+	return resolved;
+}
+
+/**
+ * Parse a semver string into comparable parts.
+ * Pre-release versions (e.g. 0.2.0-beta.1) sort lower than the same version without pre-release.
+ */
+function parseSemver(v: string): { major: number; minor: number; patch: number; pre: string } {
+	const [core, ...rest] = v.split("-");
+	const [major = 0, minor = 0, patch = 0] = core.split(".").map(Number);
+	return { major, minor, patch, pre: rest.join("-") };
+}
+
+/**
+ * Compare two semver strings. Returns >0 if a > b, <0 if a < b, 0 if equal.
+ * Pre-release identifiers are compared segment-by-segment with numeric awareness
+ * (e.g. beta.9 < beta.10).
+ */
+function compareSemver(a: string, b: string): number {
+	const va = parseSemver(a);
+	const vb = parseSemver(b);
+	if (va.major !== vb.major) return va.major - vb.major;
+	if (va.minor !== vb.minor) return va.minor - vb.minor;
+	if (va.patch !== vb.patch) return va.patch - vb.patch;
+	// No pre-release > has pre-release (e.g. 0.2.0 > 0.2.0-beta.1)
+	if (!va.pre && vb.pre) return 1;
+	if (va.pre && !vb.pre) return -1;
+	// Compare pre-release segment-by-segment (semver §11)
+	const aParts = va.pre.split(".");
+	const bParts = vb.pre.split(".");
+	for (let i = 0; i < Math.max(aParts.length, bParts.length); i++) {
+		if (i >= aParts.length) return -1; // fewer segments = lower precedence
+		if (i >= bParts.length) return 1;
+		const aNum = Number(aParts[i]);
+		const bNum = Number(bParts[i]);
+		const aIsNum = !Number.isNaN(aNum);
+		const bIsNum = !Number.isNaN(bNum);
+		if (aIsNum && bIsNum) {
+			if (aNum !== bNum) return aNum - bNum;
+		} else if (aIsNum !== bIsNum) {
+			return aIsNum ? -1 : 1; // numeric < string per semver spec
+		} else {
+			const cmp = aParts[i].localeCompare(bParts[i]);
+			if (cmp !== 0) return cmp;
+		}
+	}
+	return 0;
+}
+
+/**
+ * Fetch a single channel from the update server and build an UpdateCheckResult.
+ */
+async function checkChannel(
+	serverUrl: string,
+	product: string,
+	channel: string,
+	platform: string,
+	transport: UpdateFetchContext,
+): Promise<UpdateCheckResult> {
+	const checkUrl = `${serverUrl}/api/v2/products/${product}/releases/latest?channel=${channel}&platform=${platform}&version=${APP_VERSION}`;
+	logger.debug("Checking for updates", { url: checkUrl, channel });
+
+	const response = await fetchWithTimeout(checkUrl, {
+		timeoutMs: METADATA_FETCH_TIMEOUT_MS,
+		transport,
+	});
+	if (!response.ok) {
+		void response.body?.cancel().catch(() => {});
+		logger.warn("Update check failed", { status: response.status, channel });
+		return {
+			updateAvailable: false,
+			currentVersion: APP_VERSION,
+			errorCode: "NETWORK_ERROR",
+			error: `Update server returned HTTP ${response.status}`,
+		};
+	}
+
+	const data = (await readUpdateJson(response)) as V2CheckResponse;
+
+	if (!data.updateAvailable || !data.version || !data.file) {
+		return {
+			updateAvailable: false,
+			currentVersion: APP_VERSION,
+			latestVersion: data.version,
+		};
+	}
+
+	const directPatchUrls = data.zstdPatch
+		? resolveSameOriginPatchUrls(serverUrl, data.zstdPatch)
+		: null;
+	const chainUrls = data.patchChain
+		? resolveSameOriginPatchChain(serverUrl, data.patchChain)
+		: undefined;
+
+	const releaseInfo: ReleaseInfo = {
+		source: "update-server",
+		version: data.version,
+		releaseDate: data.releaseDate ?? new Date().toISOString(),
+		releaseNotes: data.releaseNotes,
+		path: data.file.filename,
+		sha512: data.file.sha512,
+		files: [
+			{
+				url: data.file.filename,
+				size: data.file.size,
+				sha512: data.file.sha512,
+			},
+		],
+		_v2: {
+			serverUrl,
+			zstdPatchUrl: directPatchUrls?.url,
+			zstdPatchMetaUrl: directPatchUrls?.metaUrl,
+			patchChain: chainUrls,
+		},
+		releaseNotesPerVersion: data.releaseNotesPerVersion,
+	};
+
+	let downloadSize: number | undefined;
+	let zstdPatchSize: number | undefined;
+	let strategy: "zstd" | undefined;
+	let patchChain: UpdateCheckResult["patchChain"];
+
+	// 按归一化版本比较：服务端回显的是补丁基线的纯版本号，而 APP_VERSION 可能带构建元数据。
+	if (
+		data.zstdPatch &&
+		directPatchUrls &&
+		normalizePatchVersion(data.zstdPatch.fromVersion) === normalizePatchVersion(APP_VERSION)
+	) {
+		zstdPatchSize = data.zstdPatch.patchSize;
+		strategy = "zstd";
+		downloadSize = zstdPatchSize;
+	} else if (chainUrls && chainUrls.length > 0) {
+		patchChain = chainUrls;
+		strategy = "zstd";
+		downloadSize = patchChain.reduce((sum, s) => sum + s.patchSize, 0);
+	}
+
+	const totalSize = data.file.size;
+	if (!downloadSize) downloadSize = totalSize;
+
+	return {
+		updateAvailable: true,
+		currentVersion: APP_VERSION,
+		latestVersion: data.version,
+		releaseInfo,
+		downloadSize,
+		totalSize,
+		zstdPatchSize,
+		strategy,
+		patchChain,
+	};
+}
+
+>>>>>>> 1791a13d5 (fix(db,update,test): 迁移链改由 db:generate 重建，并接回自建服务器的 v2 检查)
 /** Capture source policy before any asynchronous detection; cached results stay immutable. */
 export async function checkForUpdate(
 	options: { force?: boolean; transport?: UpdateFetchContext } = {},
@@ -596,6 +888,35 @@ export function isUpdateSourceCurrent(releaseInfo: ReleaseInfo): boolean {
 	);
 }
 
+/**
+ * 走本发行版更新服务器的 v2 版本接口。
+ *
+ * 只有这个接口会 advertised zstd 补丁与补丁链，增量更新完全依赖它；channel 为 beta
+ * 时同时问两条通道并取更高的版本（stable 与 beta 可能各有一个发布）。
+ */
+async function checkServerV2(
+	serverUrl: string,
+	sourceIdentity: Extract<UpdateSourceIdentity, { source: "update-server" }>,
+	context: UpdateFetchContext,
+): Promise<UpdateCheckResult> {
+	const { channel, platform, product } = sourceIdentity;
+	if (channel === "beta") {
+		const [betaResult, stableResult] = await Promise.all([
+			checkChannel(serverUrl, product, "beta", platform, context),
+			checkChannel(serverUrl, product, "stable", platform, context),
+		]);
+		if (stableResult.updateAvailable && betaResult.updateAvailable) {
+			const sv = stableResult.latestVersion ?? "0.0.0";
+			const bv = betaResult.latestVersion ?? "0.0.0";
+			return compareSemver(sv, bv) >= 0 ? stableResult : betaResult;
+		}
+		if (stableResult.updateAvailable) return stableResult;
+		if (betaResult.updateAvailable) return betaResult;
+		return betaResult.errorCode ? betaResult : stableResult.errorCode ? stableResult : betaResult;
+	}
+	return await checkChannel(serverUrl, product, channel, platform, context);
+}
+
 async function checkForServerUpdate(
 	sourceIdentity: Extract<UpdateSourceIdentity, { source: "update-server" }>,
 	transport?: UpdateFetchContext,
@@ -610,12 +931,22 @@ async function checkForServerUpdate(
 		};
 	}
 
+	const context = transport ?? createUpdateFetchContext();
 	try {
-		return await checkMirrorUpdate(
-			sourceIdentity,
-			APP_VERSION,
-			transport ?? createUpdateFetchContext(),
-		);
+		// v2 接口优先：它携带补丁信息，是增量更新的唯一来源。它明确回答"没有更新"时
+		// 不再问 mirror——那只会把一次已经得到答案的查询变成两次网络往返。
+		const v2 = await checkServerV2(serverUrl, sourceIdentity, context);
+		if (v2.updateAvailable || v2.errorCode) return v2;
+	} catch (err) {
+		// v2 接口整体不可用（旧服务器、路径变更）时退回 mirror，不把一次本可成功的
+		// 检查判成失败。
+		logger.warn("Update server v2 check failed; falling back to the mirror client", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+
+	try {
+		return await checkMirrorUpdate(sourceIdentity, APP_VERSION, context);
 	} catch (err) {
 		logger.error("Update check error", { error: String(err) });
 		return {
@@ -626,6 +957,140 @@ async function checkForServerUpdate(
 			error:
 				err instanceof GithubUpdateError ? err.message : "Independent update server check failed",
 		};
+	}
+}
+interface PatchApplicationContext {
+	/** Source binary for this step. */
+	sourcePath: string;
+	/** Destination for the reconstructed binary. */
+	outputPath: string;
+	stepUrl: string;
+	meta: ZstdPatchMeta;
+	declaredPatchSize: number;
+	forceDownload: boolean;
+	signal?: AbortSignal;
+	transport: UpdateFetchContext;
+	helperContext: DistributionContext;
+	onProgress?: (progress: UpdateProgress) => void;
+	progressBase: number;
+	progressSpan: number;
+}
+
+class ZstdCliMissingError extends Error {
+	constructor() {
+		super("zstd CLI required for patch-from mode");
+		this.name = "ZstdCliMissingError";
+	}
+}
+
+async function fetchPatchMeta(
+	metaUrl: string,
+	signal: AbortSignal | undefined,
+	transport: UpdateFetchContext,
+): Promise<ZstdPatchMeta> {
+	const metaResp = await fetchWithTimeout(metaUrl, {
+		timeoutMs: METADATA_FETCH_TIMEOUT_MS,
+		signal,
+		transport,
+	});
+	if (!metaResp.ok) {
+		void metaResp.body?.cancel().catch(() => {});
+		throw new Error(`Failed to fetch patch meta: ${metaResp.status}`);
+	}
+	return (await readUpdateJson(metaResp, 64 * 1024)) as ZstdPatchMeta;
+}
+
+/**
+ * Fetch one patch to disk and reconstruct the next binary, file-to-file.
+ *
+ * Every network hop is bounded (timeout plus a byte ceiling derived from the announced patch
+ * size) and the reconstruction itself happens in a child process / off-thread binding, so the
+ * event loop stays free for ordinary HTTP, WebSocket and agent traffic.
+ */
+async function downloadAndApplyPatchStep(context: PatchApplicationContext): Promise<void> {
+	const patchTempPath = `${context.outputPath}.patch.${process.pid}.${Date.now()}.tmp`;
+	const meta = context.meta;
+	try {
+		context.onProgress?.({
+			phase: "downloading",
+			bytesDownloaded: 0,
+			totalBytes: meta.patchSize,
+			percent: Math.round(context.progressBase),
+		});
+
+		const patchResp = await fetchWithTimeout(context.stepUrl, {
+			timeoutMs: PAYLOAD_FETCH_TIMEOUT_MS,
+			signal: context.signal,
+			transport: context.transport,
+		});
+		if (!patchResp.ok) {
+			void patchResp.body?.cancel().catch(() => {});
+			throw new Error(`Failed to fetch patch: ${patchResp.status}`);
+		}
+		// Trust the smaller of the two announced sizes, with slack for header/framing drift.
+		const declared = Math.max(meta.patchSize || 0, context.declaredPatchSize || 0);
+		const maxPatchBytes = Math.min(
+			MAX_PATCH_BYTES,
+			declared > 0 ? Math.ceil(declared * PATCH_SIZE_SLACK) + 64 * 1024 : MAX_PATCH_BYTES,
+		);
+		const patchBytes = await streamResponseToFile(patchResp, patchTempPath, {
+			maxBytes: maxPatchBytes,
+			onProgress: (bytesWritten) => {
+				context.onProgress?.({
+					phase: "downloading",
+					bytesDownloaded: bytesWritten,
+					totalBytes: meta.patchSize,
+					percent: Math.round(
+						context.progressBase +
+							context.progressSpan * 0.5 * Math.min(1, bytesWritten / (meta.patchSize || 1)),
+					),
+				});
+			},
+		});
+
+		let zstdCliPath: string | undefined;
+		if (meta.mode === "patch-from") {
+			const cli = await getZstdCliPath(
+				context.forceDownload,
+				true,
+				context.signal,
+				context.helperContext,
+			);
+			if (!cli) throw new ZstdCliMissingError();
+			zstdCliPath = cli;
+		}
+
+		logger.info("Applying zstd patch", {
+			patchSize: patchBytes,
+			newFileSize: meta.newFileSize,
+			mode: meta.mode ?? "dictionary",
+		});
+		context.onProgress?.({
+			phase: "applying",
+			bytesDownloaded: patchBytes,
+			totalBytes: meta.newFileSize,
+			percent: Math.round(context.progressBase + context.progressSpan * 0.5),
+		});
+
+		await applyZstdPatchToFile({
+			oldFilePath: context.sourcePath,
+			patchFilePath: patchTempPath,
+			outputFilePath: context.outputPath,
+			meta,
+			zstdPath: zstdCliPath,
+			signal: context.signal,
+			timeoutMs: PATCH_APPLY_TIMEOUT_MS,
+			maxOutputBytes: MAX_BINARY_BYTES,
+		});
+
+		context.onProgress?.({
+			phase: "applying",
+			bytesDownloaded: patchBytes,
+			totalBytes: meta.newFileSize,
+			percent: Math.round(context.progressBase + context.progressSpan),
+		});
+	} finally {
+		safeUnlink(patchTempPath);
 	}
 }
 
@@ -706,7 +1171,17 @@ export async function downloadUpdate(
 	const releaseFileName = sanitizeUpdateFileName(releaseInfo.path, releaseInfo.version);
 	const updatePath = join(UPDATE_DIR, releaseFileName);
 	const tempPath = `${updatePath}.${process.pid}.${randomUUID()}.tmp`;
+<<<<<<< HEAD
 	let ownsDownloadTemp = false;
+=======
+	let ownsGithubTemp = false;
+	// Patch chains reconstruct one intermediate binary per step; both slots are
+	// alternating scratch space, so a length-N chain never needs more than two files.
+	const intermediatePaths = [`${tempPath}.step-a`, `${tempPath}.step-b`];
+	// zstd CLI 缺失要让收尾把失败报成 ZSTD_CLI_MISSING 而不是笼统的"没有可用策略"，
+	// 因此它必须在 zstd 分支之外声明——那两个分支各自都可能置位它。
+	let zstdCliMissing = false;
+>>>>>>> 1791a13d5 (fix(db,update,test): 迁移链改由 db:generate 重建，并接回自建服务器的 v2 检查)
 
 	logger.info("Starting update download", {
 		version: releaseInfo.version,

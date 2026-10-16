@@ -138,7 +138,12 @@ describe("bounded narrator panel state", () => {
 			.run(time);
 		const legacy = await narratorService.getPendingPermissions("n1");
 		const result = await getNarratorPanelState("n1", "viewer");
-		expect(result.permissions).toEqual(legacy.sort((a, b) => a.id.localeCompare(b.id)));
+		// 两条路径对同一批行给出不同宽度的类型：面板投影直接带 schema 的 $type
+		// （ToolExecutionPlan | ToolExecutionTarget[]），旧服务走 shared 契约
+		// （executionTargetsJson 为 unknown）。运行期是同一份 JSON，这里按投影类型比较。
+		expect(result.permissions).toEqual(
+			legacy.sort((a, b) => a.id.localeCompare(b.id)) as typeof result.permissions,
+		);
 		expect(result.permissions.find((item) => item.id === "child-visible")?.subagentNarratorId).toBe(
 			"child",
 		);

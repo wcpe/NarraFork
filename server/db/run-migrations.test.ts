@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
+
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1896,6 +1897,10 @@ describe("already-satisfied drop tolerance (source-built upgrade holes)", () => 
 		"INSERT INTO missing_model_history_replay_table (id) VALUES ('must-not-run');",
 		"DROP TABLE model_history_probe;",
 	];
+	function normalizeLineEndings(value: string): string {
+		return value.replace(/\r\n/g, "\n");
+	}
+
 	function normalizedTriggerSql(database: Database): Array<{ name: string; sql: string }> {
 		return (
 			database
@@ -1903,7 +1908,12 @@ describe("already-satisfied drop tolerance (source-built upgrade holes)", () => 
 					"SELECT name, sql FROM sqlite_schema WHERE type='trigger' AND name GLOB 'model_history_v1_*' ORDER BY name LIMIT 12",
 				)
 				.all() as Array<{ name: string; sql: string }>
-		).map(({ name, sql }) => ({ name, sql: sql.trim().replace(/;$/, "").trimEnd() }));
+		).map(({ name, sql }) => ({
+			name,
+			// SQLite 返回的 DDL 沿用迁移文件里的换行形式；Windows 下 .sql 按 CRLF 签出，
+			// 与源码常量的 LF 不一致，归一后再比较
+			sql: normalizeLineEndings(sql).trim().replace(/;$/, "").trimEnd(),
+		}));
 	}
 	/** Every model-history trigger, any contract version (a fully migrated database is v3). */
 	function installedTriggerSql(database: Database): Array<{ name: string; sql: string }> {
