@@ -79,6 +79,16 @@ export async function warnIfModelSwitchExceedsContextWindow(input: {
 }): Promise<boolean> {
 	const { narratorId, model, provider, locale } = input;
 	const estimate = await estimateNarratorBuildHistoryTokens(narratorId, locale, model);
+	// 估算拿不到（ narrator 已不存在、或 prompt 未能解析）时无从判断"装不装得下"。
+	// 宁可不猜，也不要凭一条空告警制造噪音。
+	if (estimate == null) {
+		logger.debug("Model switch context check skipped: no history estimate", {
+			narratorId,
+			model,
+			provider,
+		});
+		return false;
+	}
 	// 与 UI 显示的窗口同源：优先按调用方给的 provider 解析，退回估算内部解析出的窗口。
 	const contextWindow = getModelContextWindow(model, provider) ?? estimate.contextWindow;
 	if (contextWindow == null) {

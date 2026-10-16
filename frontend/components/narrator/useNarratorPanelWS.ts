@@ -529,6 +529,7 @@ export function useNarratorPanelWS(opts: UseNarratorPanelWSOptions): UseNarrator
 	// authoritative event landed while the request was in flight. This prevents a
 	// slow GET that observed the pre-consume queue from resurrecting a priority
 	// message that the server already consumed and broadcast as removed.
+	const permissionLifecycleRef = useRef(0);
 	const bufferEpochRef = useRef(0);
 	const bumpBufferEpoch = useCallback(() => {
 		bufferEpochRef.current += 1;
