@@ -399,7 +399,11 @@ if (!skipBuild && !uploadOnly) {
 		...(platformArg ? [`--platform=${platformArg}`] : []),
 	];
 	try {
-		execFileSync("bun", buildArgs, {
+		// 必须用**当前这个** bun 去构建，不能从 PATH 找 `bun`：`bun build --compile` 嵌入的
+		// 正是执行它的那个运行时，而 PATH 上的 bun 可能是另一个版本（pnpm shim 实测会把同一
+		// 条命令分流到 1.3.14，而外层跑的是 1.4.2）。那样许可证清单核对的是一个运行时，
+		// 二进制里嵌的是另一个，校验通过而归因全错，且真正发布的产物与验证过的不是一回事。
+		execFileSync(process.execPath, buildArgs, {
 			cwd: ROOT,
 			env: {
 				...process.env,
