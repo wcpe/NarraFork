@@ -887,7 +887,9 @@ function isModelHistoryContractInstalled(
 	triggers: ReadonlyArray<{ name: string; table: string; sql: string }>,
 ): boolean {
 	const catalogSql = sqlite.prepare(
-		"SELECT sql FROM sqlite_schema WHERE type = ? AND name = ? AND tbl_name = ? AND length(sql) <= ? LIMIT 1",
+		// 先剔除 \r 再比长度：CRLF 签出的迁移会让 SQLite 存回带 \r 的 DDL，每个换行多一个字
+		// 符，多行触发器会把 length 撑到规范文本之外，固定的 +1 余量就查不到这一行。
+		"SELECT sql FROM sqlite_schema WHERE type = ? AND name = ? AND tbl_name = ? AND length(replace(sql, char(13), '')) <= ? LIMIT 1",
 	);
 	const matchesCatalogSql = (type: string, name: string, table: string, expected: string) => {
 		// Room for a CRLF form: one extra byte per line.
