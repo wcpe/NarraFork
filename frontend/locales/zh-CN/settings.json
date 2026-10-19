@@ -1198,7 +1198,6 @@
 	"watcherNativeEnabled": "原生文件监听",
 	"watcherNativeEnabledDesc": "用原生递归监听替代 5 秒轮询 git status。轮询在大型仓库上会持续执行整树扫描，是界面卡顿的主因；建议开启。修改后需重启生效。",
 	"treeSnapshotsEnabledDesc": "为工具调用和外部编辑捕获整棵工作区树的快照，作为精确回退边界。超大工作区（如游戏整合包目录）上扫描可能显著拖慢工具执行；关闭后回退退化为逐文件重放。fork/merge 等结构性快照不受影响。",
-
 	"containersSection": "容器",
 	"freshShellEnv": "刷新 Shell 环境",
 	"freshShellEnvDesc": "每次执行 Bash 工具时通过 login shell 加载最新的环境变量。如果在服务器启动后修改了 shell 配置（如 .bashrc、.zshrc），启用此选项可获取最新环境。",
@@ -3270,5 +3269,9 @@
 	"bgStrengthSubtle": "淡",
 	"bgStrengthMedium": "中",
 	"bgStrengthStrong": "浓",
-	"bgStrengthCustom": "自定义"
+	"bgStrengthCustom": "自定义",
+	"archiveSkipConfirm": "归档免二次确认",
+	"archiveSkipConfirmDesc": "点击归档直接执行，不再弹出确认框。归档随时可恢复（unarchive），弹窗只是防误触——需要快速整理列表时打开它。",
+	"rootSearchGuardEnabled": "拦截整盘文件搜索",
+	"rootSearchGuardEnabledDesc": "拒绝从盘符根或家目录发起的 find / grep -r，除非该路径在下方白名单里。这类搜索会遍历整棵树，可能把机器拖到卡死；被拦时工具会提示你把路径收窄到具体子目录。"
 }

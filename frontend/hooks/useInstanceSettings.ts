@@ -75,6 +75,9 @@ export interface InstanceSettingsState {
 	subagentModelReasoningEfforts: SubagentModelReasoningEfforts;
 	legacyEncoding: boolean;
 	freshShellEnv: boolean;
+	archiveSkipConfirm: boolean;
+	rootSearchGuardEnabled: boolean;
+	rootSearchAllowedPrefixes: string[];
 	translateReasoning: boolean;
 	ringEnabled: boolean;
 	ringRequestBytes: number;
@@ -311,6 +314,9 @@ function makeDefaults(): InstanceSettingsState {
 		subagentModelReasoningEfforts: {},
 		legacyEncoding: false,
 		freshShellEnv: false,
+		archiveSkipConfirm: false,
+		rootSearchGuardEnabled: true,
+		rootSearchAllowedPrefixes: [],
 		translateReasoning: false,
 		...readRequestRecordingSettings(),
 		defaultNarratorVisibility: "auto",
@@ -423,6 +429,9 @@ export function useInstanceSettings(): UseInstanceSettingsReturn {
 				subagentModelReasoningEfforts: settings.agent?.subagentModelReasoningEfforts ?? {},
 				legacyEncoding: settings.agent?.legacyEncoding ?? false,
 				freshShellEnv: settings.agent?.freshShellEnv ?? false,
+				archiveSkipConfirm: settings.agent?.archiveSkipConfirm ?? false,
+				rootSearchGuardEnabled: settings.agent?.rootSearchGuardEnabled ?? true,
+				rootSearchAllowedPrefixes: settings.agent?.rootSearchAllowedPrefixes ?? [],
 				translateReasoning: settings.agent?.translateReasoning ?? false,
 				...readRequestRecordingSettings(settings.requestEvidence),
 				defaultRelaxedPlan: settings.agent?.defaultRelaxedPlan ?? false,
@@ -580,6 +589,9 @@ export function useInstanceSettings(): UseInstanceSettingsReturn {
 						: {}),
 					legacyEncoding: state.legacyEncoding,
 					freshShellEnv: state.freshShellEnv,
+					archiveSkipConfirm: state.archiveSkipConfirm,
+					rootSearchGuardEnabled: state.rootSearchGuardEnabled,
+					rootSearchAllowedPrefixes: state.rootSearchAllowedPrefixes,
 					translateReasoning: state.translateReasoning,
 					defaultNarratorVisibility: state.defaultNarratorVisibility,
 					defaultNarratorWriteAudience: state.defaultNarratorWriteAudience,

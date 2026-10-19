@@ -69,6 +69,10 @@ export interface AgentSectionProps {
 	setLegacyEncoding: (v: boolean) => void;
 	freshShellEnv: boolean;
 	setFreshShellEnv: (v: boolean) => void;
+	archiveSkipConfirm: boolean;
+	setArchiveSkipConfirm: (v: boolean) => void;
+	rootSearchGuardEnabled: boolean;
+	setRootSearchGuardEnabled: (v: boolean) => void;
 	translateReasoning: boolean;
 	setTranslateReasoning: (v: boolean) => void;
 	ringEnabled: boolean;
@@ -283,6 +287,18 @@ export function AgentSection(props: AgentSectionProps) {
 				description={t("freshShellEnvDesc")}
 				checked={props.freshShellEnv}
 				onChange={(e) => props.setFreshShellEnv(e.currentTarget.checked)}
+			/>
+			<Switch
+				label={t("archiveSkipConfirm")}
+				description={t("archiveSkipConfirmDesc")}
+				checked={props.archiveSkipConfirm}
+				onChange={(e) => props.setArchiveSkipConfirm(e.currentTarget.checked)}
+			/>
+			<Switch
+				label={t("rootSearchGuardEnabled")}
+				description={t("rootSearchGuardEnabledDesc")}
+				checked={props.rootSearchGuardEnabled}
+				onChange={(e) => props.setRootSearchGuardEnabled(e.currentTarget.checked)}
 			/>
 			<Switch
 				label={t("translateReasoning")}

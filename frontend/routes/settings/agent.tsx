@@ -48,6 +48,10 @@ function SettingsAgentPage() {
 				setLegacyEncoding={is.setLegacyEncoding}
 				freshShellEnv={is.freshShellEnv}
 				setFreshShellEnv={is.setFreshShellEnv}
+				archiveSkipConfirm={is.archiveSkipConfirm}
+				setArchiveSkipConfirm={is.setArchiveSkipConfirm}
+				rootSearchGuardEnabled={is.rootSearchGuardEnabled}
+				setRootSearchGuardEnabled={is.setRootSearchGuardEnabled}
 				translateReasoning={is.translateReasoning}
 				setTranslateReasoning={is.setTranslateReasoning}
 				ringEnabled={is.ringEnabled}
