@@ -7,6 +7,7 @@ import { toolSpecPathError } from "../../spec-uri";
 import { vfsGrep } from "../../vfs-grep";
 import { withDeviceParam } from "../execution/device-schema";
 import { resolveBackendPath, toolBaseCwd } from "../execution/path-resolve";
+import { detectRootSearch } from "../execution/root-search-guard";
 import { getToolBackend } from "../execution/tool-backend";
 import type { ToolDefinition, ToolResult } from "../types";
 import { looseNumber, normalizeNumber } from "./number-param";
@@ -260,6 +261,20 @@ export const grepTool: ToolDefinition = {
 		// NarraFork platform secret on the host (grepping its bytes discloses them).
 		if (backend.kind === "local" && isSecretPlatformPath(searchPath)) {
 			return { output: SECRET_PATH_TOOL_REFUSAL, isError: true };
+		}
+		// 根目录大面积搜索拦截：从盘符根/家目录起递归检索会把整棵树扫一遍，
+		// 实测能把机器拖到卡死。只对本地后端生效——远端设备有它自己的策略。
+		if (backend.kind !== "remote" && settings.agent.rootSearchGuardEnabled) {
+			const violation = detectRootSearch(searchPath, settings.agent.rootSearchAllowedPrefixes);
+			if (violation) {
+				return {
+					output:
+						`拒绝在 ${violation.path} 搜索：${violation.reason}。` +
+						"请把 path 指向具体子目录；若确实需要在这个位置搜索，" +
+						"请在设置里把它加入 agent.rootSearchAllowedPrefixes。",
+					isError: true,
+				};
+			}
 		}
 
 		try {

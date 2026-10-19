@@ -608,6 +608,11 @@ export const updateSettingsSchema = z
 				// 当作未知字段丢掉，界面上的开关永远存不下去（`agent` 是 z.object 默认 strip）。
 				contextPreflightEnabled: z.boolean().optional(),
 				contextCalibrationEnabled: z.boolean().optional(),
+				// 归档免二次确认 + 根目录大面积搜索拦截。与上面同理：不在这里声明，
+				// PATCH 会把它们当未知字段 strip 掉，开关永远存不住。
+				archiveSkipConfirm: z.boolean().optional(),
+				rootSearchGuardEnabled: z.boolean().optional(),
+				rootSearchAllowedPrefixes: z.array(z.string().min(1).max(4096)).max(50).optional(),
 				browserProxy: proxyOverrideSchema,
 				notificationPolicy: z.object({ allowSend: z.boolean().optional() }).optional(),
 				webFetchPolicy: z

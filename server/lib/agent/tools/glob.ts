@@ -1,8 +1,10 @@
 import { z } from "zod/v4";
 import { isSecretPlatformPath, SECRET_PATH_TOOL_REFUSAL } from "../../fs-secret-paths";
+import { settings } from "../../settings";
 import { toolSpecPathError } from "../../spec-uri";
 import { withDeviceParam } from "../execution/device-schema";
 import { resolveBackendPath, toolBaseCwd } from "../execution/path-resolve";
+import { detectRootSearch } from "../execution/root-search-guard";
 import { getToolBackend } from "../execution/tool-backend";
 import type { ToolDefinition, ToolResult } from "../types";
 
@@ -77,6 +79,19 @@ export const globTool: ToolDefinition = {
 			// enumerate inside a NarraFork platform secret store on the host.
 			if (backend.kind === "local" && isSecretPlatformPath(cwd)) {
 				return { output: SECRET_PATH_TOOL_REFUSAL, isError: true };
+			}
+			// 与 Grep 同一道闸：从盘符根/家目录起匹配会遍历整棵树。远端设备自行处理。
+			if (backend.kind !== "remote" && settings.agent.rootSearchGuardEnabled) {
+				const violation = detectRootSearch(cwd, settings.agent.rootSearchAllowedPrefixes);
+				if (violation) {
+					return {
+						output:
+							`拒绝在 ${violation.path} 匹配：${violation.reason}。` +
+							"请把 path 指向具体子目录；若确实需要在这个位置匹配，" +
+							"请在设置里把它加入 agent.rootSearchAllowedPrefixes。",
+						isError: true,
+					};
+				}
 			}
 			const results = await backend.glob(pattern, {
 				cwd,

@@ -844,7 +844,11 @@ export function useArchiveNarrator() {
 	return useMutation({
 		mutationFn: (id: string) => api.archiveNarrator(id),
 		onMutate: () => ({ scope: getRecentTabsScope() }),
-		onSuccess: (_data, narratorId, context) => {
+		// 归档成功后本地先摘掉对应的标签，但**必须等服务端 cascade 落地再让缓存说了算**：
+		// 只过滤内存里匹配到的那几条会留下残余——暂存子项、工作区条目并不满足「type=叙述者」
+		// 的匹配条件，而服务端 cascade 知道最终该剩什么。一旦 cascade 失败，下一次 refetch
+		// 就会把已归档的叙述者原样带回侧栏——表现就是"点了归档，列表里还是弹出来旧的"。
+		onSuccess: async (_data, narratorId, context) => {
 			qc.invalidateQueries({ queryKey: ["narrators"] });
 			// Cascade cleanup after archive — no undo token for entities that are gone.
 			// 归档是可撤销的，所以它所在的文件夹即使变空也留着，撤销归档才回得去。

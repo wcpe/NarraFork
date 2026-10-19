@@ -848,6 +848,28 @@ export interface NarraForkSettings {
 		 * nothing reads them afterwards.
 		 */
 		modelCards?: LegacyModelCard[];
+		/**
+		 * 归档叙述者时跳过二次确认弹窗，点一下就归档。
+		 *
+		 * 默认关闭以保留既有行为。开启后适合快速整理：归档本来就可恢复
+		 * （`PATCH /:id/unarchive`），确认弹窗只是防误触，不是安全边界。
+		 */
+		archiveSkipConfirm: boolean;
+		/**
+		 * 拦截在**根目录**发起的大面积文件搜索（`find` / `grep -r` 等）。
+		 *
+		 * 默认开启：这些命令从盘符根或家目录起遍历整棵树，实测能让机器卡死、
+		 * Node/Bun 进程占用暴涨。被拦时工具会明确报错并提示改指定子目录，
+		 * 或在 `rootSearchAllowedPrefixes` 里放行特定路径。
+		 */
+		rootSearchGuardEnabled: boolean;
+		/**
+		 * 允许在根目录大面积搜索的路径前缀白名单（绝对路径，前缀匹配）。
+		 *
+		 * 空数组表示除工作区/仓库根之外一律拦截。存放用户确认过的少数大目录，
+		 * 避免每次都手动放行。
+		 */
+		rootSearchAllowedPrefixes: string[];
 		/** Versioned public metadata overlays; never stores the public catalog itself. */
 		modelCatalog?: ModelCatalogSettings;
 		/** Translate reasoning/thinking blocks via translationModel after each block completes. */

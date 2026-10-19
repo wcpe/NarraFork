@@ -6,10 +6,12 @@ import { hotSafe } from "../../hot-safe";
 import { generateShortId } from "../../id";
 import { logger } from "../../logger";
 import { getHome } from "../../platform";
+import { settings } from "../../settings";
 import type { ExecHandle, ExecParams, ExecutionBackend } from "../execution/backend";
 import { withDeviceParam } from "../execution/device-schema";
 import { DurableServiceHandle, removeServiceArtifacts } from "../execution/durable-service";
 import { resolveBackendPath, toolBaseCwd } from "../execution/path-resolve";
+import { extractRootSearchTargets } from "../execution/root-search-guard";
 import { getToolBackend } from "../execution/tool-backend";
 import {
 	createOptionalExecutionTimeout,
@@ -443,6 +445,25 @@ export const bashTool: ToolDefinition = {
 		// path grammar.
 		const base = toolBaseCwd(backend, ctx.cwd);
 		const cwd = workdir ? resolveBackendPath(backend, base, workdir) : base;
+		// 根目录大面积搜索拦截：`find /` 或 `grep -r` 从根/家目录起会把整棵树扫一遍，
+		// 实测能把机器拖到卡死。只检查本地后端——远端设备有它自己的资源策略。
+		if (backend.kind !== "remote" && settings.agent.rootSearchGuardEnabled) {
+			const violations = extractRootSearchTargets(
+				command,
+				cwd,
+				settings.agent.rootSearchAllowedPrefixes,
+			);
+			if (violations.length > 0) {
+				const detail = violations.map((item) => `${item.path}（${item.reason}）`).join("；");
+				return {
+					output:
+						`拒绝执行：命令会从 ${detail} 开始遍历。` +
+						"请把搜索起点收窄到具体子目录；若确实需要在这个位置，" +
+						"请在设置里把它加入 agent.rootSearchAllowedPrefixes。",
+					isError: true,
+				};
+			}
+		}
 		const title = description || command.slice(0, 80);
 
 		// Only the local backend's cwd lives on this server's filesystem; a remote

@@ -102,6 +102,12 @@ export const DEFAULTS: NarraForkSettings = {
 		subagentModelReasoningEfforts: {},
 		legacyEncoding: false,
 		freshShellEnv: false,
+		// 默认关闭：保留"归档前再确认一次"的既有行为，由用户显式开启快速整理。
+		archiveSkipConfirm: false,
+		// 默认开启：根目录级 find/grep 会遍历整棵盘符树，实测能把机器拖到卡死。
+		rootSearchGuardEnabled: true,
+		// 空数组表示"除了仓库/工作区根之外都算越界"；用户可按需加白名单前缀。
+		rootSearchAllowedPrefixes: [],
 		translateReasoning: false,
 		defaultRelaxedPlan: false,
 		planModeAllowInlinePlan: true,
@@ -133,8 +139,6 @@ export const DEFAULTS: NarraForkSettings = {
 		autoCompactKeepPairs: 2,
 		compactMaxRetries: DEFAULT_COMPACT_RETRY_LIMIT,
 		queueDuringCompaction: true,
-		contextPreflightEnabled: true,
-		contextCalibrationEnabled: true,
 		contextThresholds: cloneDefaultContextThresholds(),
 	},
 	workspace: {
@@ -674,6 +678,18 @@ export const SETTING_DOCS: Record<string, FieldDoc> = {
 	"agent.legacyEncoding": {
 		desc: "启用非 UTF-8 编码检测（GBK、Shift_JIS 等）。启用后文件读写使用 chardet 自动检测并保留原始编码。禁用时仅使用 UTF-8。",
 		type: "boolean",
+	},
+	"agent.archiveSkipConfirm": {
+		desc: "归档叙述者时跳过二次确认，点一下直接归档。归档可随时恢复（unarchive），确认弹窗只防误触；开启后适合快速整理列表。",
+		type: "boolean",
+	},
+	"agent.rootSearchGuardEnabled": {
+		desc: "拦截从盘符根、用户主目录或仓库之外发起的 find/grep/glob 大面积搜索。只对越界路径生效，仓库与工作区内的搜索不受影响。",
+		type: "boolean",
+	},
+	"agent.rootSearchAllowedPrefixes": {
+		desc: "根目录搜索拦截的白名单前缀。列在这里的路径即使位于仓库之外也放行；空数组表示只允许仓库与工作区根范围。",
+		type: "string[]",
 	},
 	"agent.freshShellEnv": {
 		desc: "启用后 Bash 工具通过 login shell 加载最新环境变量，而非继承服务器进程环境。适用于服务器启动后修改了 shell 配置的场景。",
