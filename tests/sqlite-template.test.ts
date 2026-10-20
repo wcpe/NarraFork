@@ -46,9 +46,13 @@ describe("pre-migrated SQLite test template", () => {
 
 	test("the preload reports what it did, and a seeded process came from the template", () => {
 		// "seeded" when the template is usable; "disabled"/"unavailable" are legitimate fallbacks
-		// (opt-out or a failed build), not failures. What must never happen is a silent
-		// "seeded" with no template behind it.
-		expect(["seeded", "disabled", "unavailable"]).toContain(testEnvironment.sqliteSeed);
+		// (opt-out or a failed build), not failures. "explicit-home" is the fourth legitimate
+		// outcome: the caller passed NARRAFORK_HOME, so the preload deliberately leaves that
+		// directory alone and never builds a template into it. What must never happen is a
+		// silent "seeded" with no template behind it.
+		expect(["seeded", "disabled", "unavailable", "explicit-home"]).toContain(
+			testEnvironment.sqliteSeed,
+		);
 		if (process.env.NF_TEST_SQLITE_TEMPLATE === "0")
 			expect(testEnvironment.sqliteSeed).toBe("disabled");
 		if (testEnvironment.sqliteSeed === "seeded")
