@@ -2212,6 +2212,7 @@
 	"details.exportError": "无法导出该会话的消息。",
 	"details.exportFormatClaudeCode": "Claude Code 会话（可续跑）",
 	"details.exportFormatCodex": "Codex 会话（可续跑）",
+	"details.exportFormatNarrafork": "NarraFork 会话 JSON（可再导入）",
 	"details.sessionExport.descriptionClaudeCode": "导出完整历史为 Claude Code 会话，可用 `claude --resume` 继续。子代理会一并导出。",
 	"details.sessionExport.descriptionCodex": "导出完整历史为 Codex rollout，可用 `codex resume` 继续。子代理会一并导出，思考内容不会保留。",
 	"details.sessionExport.destination": "去向",

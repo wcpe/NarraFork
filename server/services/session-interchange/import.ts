@@ -102,7 +102,12 @@ export interface ImportSessionOptions {
 	 * persisted: an imported narrator is marked only by the `imported` trait, and
 	 * importing the same session twice deliberately yields two narrators.
 	 */
-	source: { format: "claude-code" | "codex"; location?: string };
+	/**
+	 * Where the session came from, for the default title and the log. `narrafork` means
+	 * this instance's own JSON, which is the only source that can carry subagent
+	 * sidechains, folds and untruncated tool payloads intact.
+	 */
+	source: { format: "claude-code" | "codex" | "narrafork"; location?: string };
 	/**
 	 * Stops the import between batches; whatever was written is rolled back.
 	 * Checked only between transactions, so a batch is never half-written.
@@ -433,6 +438,7 @@ function finalizeNarrator(narratorId: string, rows: Insertable[]): void {
 function importTitle(session: InterchangeSession, options: ImportSessionOptions): string {
 	const title = options.title?.trim() || session.title?.trim();
 	if (title) return title;
+	if (options.source.format === "narrafork") return "Imported NarraFork session";
 	return options.source.format === "claude-code"
 		? "Imported Claude Code session"
 		: "Imported Codex session";

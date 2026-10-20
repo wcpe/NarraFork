@@ -18,6 +18,13 @@ import { parseContentDispositionFileName } from "./narrators";
 
 export type SessionFormat = "claude-code" | "codex";
 
+/**
+ * This instance's own JSON, the only format that imports back into NarraFork without
+ * dropping folds, truncation or tool payloads. It cannot be written into a CLI's
+ * config dir, so it is offered on download and upload only.
+ */
+export type SessionExportFormat = SessionFormat | "narrafork";
+
 export type SessionLocation =
 	| { target: "local"; root?: string }
 	| { target: "device"; deviceId: string; root?: string };
@@ -60,6 +67,11 @@ export interface SessionImportResult {
 	warnings: SessionWarning[];
 }
 
+/** Download additionally offers this instance's own JSON; writing into a CLI dir does not. */
+export interface SessionDownloadOptions extends Omit<SessionExportOptions, "format"> {
+	format: SessionExportFormat;
+}
+
 export interface SessionExportOptions {
 	format: SessionFormat;
 	cwd?: string;
@@ -92,7 +104,7 @@ export interface SessionExportDownload {
 	placement: string | null;
 }
 
-function exportQuery(options: SessionExportOptions): string {
+function exportQuery(options: SessionExportOptions | SessionDownloadOptions): string {
 	const params = new URLSearchParams({ format: options.format });
 	if (options.cwd) params.set("cwd", options.cwd);
 	if (options.codexModelProvider) params.set("codexModelProvider", options.codexModelProvider);
@@ -178,7 +190,7 @@ export const sessionInterchangeApi = {
 
 	downloadSessionExport: async (
 		narratorId: string,
-		options: SessionExportOptions,
+		options: SessionDownloadOptions,
 	): Promise<SessionExportDownload> => {
 		const res = await authorizedFetch(
 			`${apiBase()}/narrators/${encodeURIComponent(narratorId)}/session-export?${exportQuery(options)}`,

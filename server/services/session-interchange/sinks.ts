@@ -116,9 +116,14 @@ export function buildSessionDownload(result: SessionExportResult): SessionDownlo
 	const only = files.length === 1 ? files[0] : undefined;
 	if (only) {
 		const bytes = new TextEncoder().encode(only.content);
+		// A NarraFork session is one JSON document; the CLI formats are JSONL streams
+		// (Codex puts its index in a second file, so it never reaches this branch).
+		const isJsonDocument = result.format === "narrafork";
 		return {
-			fileName: only.relativePath.at(-1) ?? `${base}.jsonl`,
-			contentType: "application/x-ndjson; charset=utf-8",
+			fileName: only.relativePath.at(-1) ?? `${base}.${isJsonDocument ? "json" : "jsonl"}`,
+			contentType: isJsonDocument
+				? "application/json; charset=utf-8"
+				: "application/x-ndjson; charset=utf-8",
 			placement: only.relativePath.join("/"),
 			body: new ReadableStream({
 				start(controller) {

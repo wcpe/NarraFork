@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { parseClaudeCodeSession } from "@shared/session-interchange/claude-code/parse";
 import { parseCodexSession } from "@shared/session-interchange/codex/parse";
 import type { InterchangeSession } from "@shared/session-interchange/model";
+import { parseNarraforkSession } from "@shared/session-interchange/narrafork/parse";
 import { clearedToolOutput, historyClearedText } from "@shared/storage-retention";
 import { eq } from "drizzle-orm";
 import { db } from "../../db";
@@ -536,5 +537,52 @@ describe("exportNarratorSession", () => {
 		);
 		const result = await exportNarratorSession(imported.narratorId, { format: "claude-code" });
 		expect(result.files[0]?.content).toContain("SIG-CC");
+	});
+});
+
+describe("NarraFork JSON round trip", () => {
+	test("export, parse and re-import reproduces the same conversation and sidechain", async () => {
+		const imported = await importFixture(`nf-${TAG}`);
+
+		const exported = await exportNarratorSession(imported.narratorId, { format: "narrafork" });
+		expect(exported.format).toBe("narrafork");
+		// One self-describing document, no CLI layout, nothing to resume into.
+		expect(exported.files).toHaveLength(1);
+		expect(exported.resumeCommand).toBe("");
+
+		const document = JSON.parse(exported.files[0]?.content ?? "{}");
+		expect(document.format).toBe("narrafork-session");
+		expect(document.version).toBe(1);
+
+		const parsed = parseNarraforkSession(
+			new TextEncoder().encode(exported.files[0]?.content ?? ""),
+		);
+		const reimported = await importInterchangeSession(parsed, {
+			ownerUserId: USER,
+			source: { format: "narrafork" },
+		});
+		// Importing is not deduplication: the same session imported twice yields two
+		// narrators, which is the documented behaviour for every interchange source.
+		expect(reimported.narratorId).not.toBe(imported.narratorId);
+
+		const again = await exportNarratorSession(reimported.narratorId, { format: "narrafork" });
+		const before = JSON.parse(exported.files[0]?.content ?? "{}").session;
+		const after = JSON.parse(again.files[0]?.content ?? "{}").session;
+
+		// Roles, block shapes and tool pairing must survive verbatim.
+		expect(after.messages.map((m: { role: string }) => m.role)).toEqual(
+			before.messages.map((m: { role: string }) => m.role),
+		);
+		expect(after.subagents).toHaveLength(before.subagents.length);
+		expect(after.subagents[0].parentToolUseId).toBeTruthy();
+		expect(after.messages[0].blocks).toEqual(before.messages[0].blocks);
+	});
+
+	test("a NarraFork JSON is rejected when it is really a CLI transcript", async () => {
+		const imported = await importFixture(`nf-bad-${TAG}`);
+		const cc = await exportNarratorSession(imported.narratorId, { format: "claude-code" });
+		expect(() =>
+			parseNarraforkSession(new TextEncoder().encode(cc.files[0]?.content ?? "")),
+		).toThrow(/not valid JSON|format must be/);
 	});
 });

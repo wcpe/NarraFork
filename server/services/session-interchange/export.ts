@@ -84,8 +84,19 @@ export const SESSION_EXPORT_MAX_IMAGES = 200;
 /** Largest single image embedded, in bytes on disk. */
 export const SESSION_EXPORT_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
+/**
+ * Where an export is meant to land.
+ *
+ * `narrafork` is not a CLI format: it is this instance's own lossless JSON, the only
+ * one that can be imported back into a narrator without dropping folds, truncation
+ * or tool payloads. The CLI formats are for handing a session to `claude --resume`
+ * or `codex resume`, and they are deliberately lossy where those CLIs cannot express
+ * a NarraFork concept.
+ */
+export type SessionExportFormat = InterchangeFormat | "narrafork";
+
 export interface SessionExportOptions {
-	format: InterchangeFormat;
+	format: SessionExportFormat;
 	/** Working directory written into the session; defaults to the narrator's. */
 	cwd?: string;
 	/** Codex only: `model_provider` in session_meta. */
@@ -103,7 +114,7 @@ export interface SessionExportFile {
 }
 
 export interface SessionExportResult {
-	format: InterchangeFormat;
+	format: SessionExportFormat;
 	sessionId: string;
 	cwd: string;
 	title: string | undefined;
@@ -748,13 +759,64 @@ export function serializeForCodex(
 	};
 }
 
-/** Read a narrator and serialize it for the requested CLI. Nothing is written. */
+/**
+ * The wrapper this instance writes when the destination is another NarraFork.
+ *
+ * `version` is bumped only when an older reader would misread a newer file. The
+ * `session` body is `InterchangeSession` verbatim: everything the import path needs
+ * (compact boundaries, tool pairing, subagent sidechains, image blocks, reasoning
+ * signatures) is already expressible there, so this format adds no second dialect
+ * that could drift away from the CLI serializers.
+ */
+export const NARRAFORK_SESSION_FORMAT = "narrafork-session";
+export const NARRAFORK_SESSION_VERSION = 1;
+
+export interface NarraforkSessionFile {
+	format: typeof NARRAFORK_SESSION_FORMAT;
+	version: number;
+	exportedAt: string;
+	session: InterchangeSession;
+}
+
+export function serializeForNarrafork(
+	session: InterchangeSession,
+	options: SessionExportOptions,
+	now: Date = new Date(),
+): SessionExportResult {
+	const cwd = resolveCwd(session, options);
+	const payload: NarraforkSessionFile = {
+		format: NARRAFORK_SESSION_FORMAT,
+		version: NARRAFORK_SESSION_VERSION,
+		exportedAt: now.toISOString(),
+		session,
+	};
+	return {
+		format: "narrafork",
+		sessionId: session.externalId,
+		cwd,
+		title: session.title,
+		files: [
+			{
+				relativePath: [],
+				content: `${JSON.stringify(payload, null, 2)}
+`,
+				mode: "create",
+			},
+		],
+		// Nothing to resume: importing into another instance is the only destination.
+		resumeCommand: "",
+		warnings: mergeWarnings(session.warnings),
+	};
+}
+
+/** Read a narrator and serialize it for the requested destination. Nothing is written. */
 export async function exportNarratorSession(
 	narratorId: string,
 	options: SessionExportOptions,
 	signal?: AbortSignal,
 ): Promise<SessionExportResult> {
 	const session = await narratorToInterchange(narratorId, signal);
+	if (options.format === "narrafork") return serializeForNarrafork(session, options);
 	return options.format === "claude-code"
 		? serializeForClaudeCode(session, options)
 		: serializeForCodex(session, options);

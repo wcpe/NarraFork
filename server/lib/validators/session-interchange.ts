@@ -4,6 +4,13 @@ import { z } from "zod";
 
 export const sessionInterchangeFormatSchema = z.enum(["claude-code", "codex"]);
 
+/**
+ * Uploads additionally accept this instance's own JSON. It is not a CLI format: a
+ * NarraFork session can only be imported back into NarraFork, and it is the one
+ * format that round-trips without dropping folds, truncation or tool payloads.
+ */
+export const sessionUploadFormatSchema = z.enum(["claude-code", "codex", "narrafork"]);
+
 /** A path on the target machine, as typed or picked by the user. */
 const targetPathSchema = z
 	.string()
@@ -65,7 +72,7 @@ export const sessionImportFromPathSchema = z
 
 /** Text fields of the multipart upload; files are read separately. */
 export const sessionImportUploadFieldsSchema = z
-	.object({ format: z.union([sessionInterchangeFormatSchema, z.literal("auto")]).default("auto") })
+	.object({ format: z.union([sessionUploadFormatSchema, z.literal("auto")]).default("auto") })
 	.merge(importOverridesSchema);
 
 const exportCommonSchema = z.object({
@@ -84,8 +91,11 @@ const exportCommonSchema = z.object({
 		.transform((value) => value === true || value === "true" || value === "1"),
 });
 
-export const sessionExportDownloadQuerySchema = exportCommonSchema;
+export const sessionExportDownloadQuerySchema = exportCommonSchema.extend({
+	format: z.union([sessionInterchangeFormatSchema, z.literal("narrafork")]),
+});
 
+/** Writing into a CLI's config dir only makes sense for that CLI's own format. */
 export const sessionExportToSchema = exportCommonSchema.extend({ location: sessionLocationSchema });
 
 export type SessionLocationInput = z.infer<typeof sessionLocationSchema>;

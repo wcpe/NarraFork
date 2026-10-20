@@ -27,6 +27,7 @@ import {
 	type InterchangeSession,
 	WarningCollector,
 } from "@shared/session-interchange/model";
+import { parseNarraforkSession } from "@shared/session-interchange/narrafork/parse";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { activeDatabaseBackend } from "../db";
@@ -262,6 +263,53 @@ export function createSessionInterchangeRoutes() {
 					throw new ValidationError("No session file uploaded (field 'files')");
 				if (uploads.length > UPLOAD_MAX_FILES) {
 					throw new ValidationError(`At most ${UPLOAD_MAX_FILES} files per upload`);
+				}
+
+				// A NarraFork JSON is one self-describing document, not a JSONL stream: it is
+				// parsed whole and never mixed with the row-by-row decode path below, whose
+				// budget and main/child split assume CLI transcripts.
+				if (fields.data.format === "narrafork") {
+					if (uploads.length !== 1) {
+						throw new ValidationError("A NarraFork session is a single JSON file");
+					}
+					const file = uploads[0];
+					if (file.size > SESSION_FILE_MAX_BYTES) {
+						throw new ValidationError(`${baseName(file.name)} exceeds the session file size limit`);
+					}
+					const session = parseNarraforkSession(new Uint8Array(await file.arrayBuffer()));
+					const result = await importInterchangeSession(session, {
+						ownerUserId: principal.userId,
+						cwd: fields.data.cwd,
+						model: fields.data.model,
+						title: fields.data.title,
+						signal,
+						source: { format: "narrafork", location: "upload" },
+					});
+					return c.json(result, 201);
+				}
+
+				// `auto` sniffs the CLI formats by their JSONL rows, which never match a native
+				// NarraFork document (pretty-printed, one object). Probe that first so a user
+				// who uploads our own export without picking a format is not told it is unknown.
+				if (fields.data.format === "auto" && uploads.length === 1) {
+					const probe = uploads[0];
+					if (probe.size <= SESSION_FILE_MAX_BYTES) {
+						const head = new Uint8Array(await probe.slice(0, 4096).arrayBuffer());
+						const text = new TextDecoder().decode(head);
+						const looksNative = /^\s*\{\s*"format"\s*:/.test(text);
+						if (looksNative) {
+							const session = parseNarraforkSession(new Uint8Array(await probe.arrayBuffer()));
+							const result = await importInterchangeSession(session, {
+								ownerUserId: principal.userId,
+								cwd: fields.data.cwd,
+								model: fields.data.model,
+								title: fields.data.title,
+								signal,
+								source: { format: "narrafork", location: "upload" },
+							});
+							return c.json(result, 201);
+						}
+					}
 				}
 
 				// Decode everything first: the main file is the one no other file points at.

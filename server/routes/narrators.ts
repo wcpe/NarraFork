@@ -4894,7 +4894,10 @@ narratorRoutes.get("/:id/session-export", async (c) => {
 			"X-Content-Type-Options": "nosniff",
 			// The client shows these next to the download; headers keep the body a plain file.
 			"X-Session-Id": result.sessionId,
-			"X-Resume-Command": encodeURIComponent(result.resumeCommand),
+			// A NarraFork JSON has no CLI to resume into; the header would be empty.
+			...(result.resumeCommand
+				? { "X-Resume-Command": encodeURIComponent(result.resumeCommand) }
+				: {}),
 			"X-Session-Warnings": encodeURIComponent(JSON.stringify(result.warnings)),
 			// Single file only: where it belongs under the CLI's config dir.
 			...(download.placement ? { "X-Session-Path": encodeURIComponent(download.placement) } : {}),

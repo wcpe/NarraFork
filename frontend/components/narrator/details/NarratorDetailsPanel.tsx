@@ -559,10 +559,13 @@ function NarratorDetailsContent({
 	const { value: blockAllSkills, setValue: setBlockAllSkills } = blockAllDraft;
 	const blockedSkillsDraft = useDetailsDraft(customTraits?.blockedSkills?.names ?? EMPTY_SELECTION);
 	const { value: blockedSkillSelection, setValue: setBlockedSkillSelection } = blockedSkillsDraft;
-	const [exportFormat, setExportFormat] = useState<"markdown" | "json" | "claude-code" | "codex">(
-		"markdown",
-	);
-	const isSessionExport = exportFormat === "claude-code" || exportFormat === "codex";
+	const [exportFormat, setExportFormat] = useState<
+		"markdown" | "json" | "claude-code" | "codex" | "narrafork"
+	>("markdown");
+	// `narrafork` is this instance's own lossless JSON: it feeds the same session-export
+	// endpoint, but unlike the CLI formats it can be imported back into a narrator.
+	const isSessionExport =
+		exportFormat === "claude-code" || exportFormat === "codex" || exportFormat === "narrafork";
 	const [exportIncludeToolIO, setExportIncludeToolIO] = useState(true);
 	// Unchecked by default: the export matches what the panel currently shows. The
 	// exported file states when this left earlier history out, so the narrower
@@ -1778,13 +1781,16 @@ function NarratorDetailsContent({
 							{ value: "json", label: t("details.exportFormatJson") },
 							{ value: "claude-code", label: t("details.exportFormatClaudeCode") },
 							{ value: "codex", label: t("details.exportFormatCodex") },
+							{ value: "narrafork", label: t("details.exportFormatNarrafork") },
 						]}
 						value={exportFormat}
 						onChange={(value) =>
 							setExportFormat(
 								value === "json" || value === "claude-code" || value === "codex"
 									? value
-									: "markdown",
+									: value === "narrafork"
+										? "narrafork"
+										: "markdown",
 							)
 						}
 						allowDeselect={false}

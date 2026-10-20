@@ -35,7 +35,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../../lib/api";
-import type { SessionExportOptions, SessionFormat } from "../../../lib/api/session-interchange";
+import type { SessionDownloadOptions, SessionFormat } from "../../../lib/api/session-interchange";
 import { describeApiError } from "../../../lib/api-error";
 import { CopyButton } from "../../common/CopyButton";
 import { SessionWarningsList } from "./SessionWarningsList";
@@ -77,7 +77,8 @@ export function SessionExportFields({
 	projectId,
 }: {
 	narratorId: string;
-	format: SessionFormat;
+	/** `narrafork` is this instance's own JSON; it downloads only. */
+	format: SessionFormat | "narrafork";
 	narratorCwd: string | null;
 	/** The narrator's project; admits that project's devices as destinations. */
 	projectId: string | null;
@@ -93,7 +94,12 @@ export function SessionExportFields({
 	const [dropAllReasoning, setDropAllReasoning] = useState(false);
 	const [outcome, setOutcome] = useState<ExportOutcome | null>(null);
 
-	const available = availableExportDestinations(targets.isAdmin, targets.devices.length);
+	// A NarraFork JSON is imported into another instance; it never belongs in a CLI's
+	// config dir, so the only destination that makes sense is a browser download.
+	const isNarrafork = format === "narrafork";
+	const available = isNarrafork
+		? (["download"] as ExportDestination[])
+		: availableExportDestinations(targets.isAdmin, targets.devices.length);
 	// A destination that disappeared (devices went offline) falls back to download.
 	const destination = available.includes(requestedDestination) ? requestedDestination : "download";
 	const device = selectedSessionDevice(targets.devices, deviceId);
@@ -101,11 +107,11 @@ export function SessionExportFields({
 		value,
 		label: t(DESTINATION_LABEL_KEYS[value]),
 	}));
-	const configDir = sessionConfigDir(format);
+	const configDir = isNarrafork ? null : sessionConfigDir(format);
 
 	const mutation = useMutation({
 		mutationFn: async (): Promise<ExportOutcome> => {
-			const options: SessionExportOptions = {
+			const options: SessionDownloadOptions = {
 				format,
 				cwd: cwd.trim() || undefined,
 				...(format === "codex" ? { codexModelProvider: modelProvider.trim() || undefined } : {}),
@@ -114,8 +120,20 @@ export function SessionExportFields({
 			if (destination === "download") {
 				const download = await api.downloadSessionExport(narratorId, options);
 				saveBlob(download.blob, download.fileName ?? `${download.sessionId ?? narratorId}.jsonl`);
-				return downloadOutcome(format, download);
+				// A NarraFork JSON has no CLI to resume into, so there is no config dir to point at.
+				return isNarrafork
+					? {
+							resumeCommand: null,
+							paths: [],
+							cwd: null,
+							cwdExists: true,
+							warnings: download.warnings,
+							placement: null,
+						}
+					: downloadOutcome(format, download);
 			}
+			// Only a CLI format is writable; `available` above keeps narrafork on download.
+			if (isNarrafork) throw new Error("A NarraFork session has no CLI config directory");
 			// The button is disabled without a usable device; this guards a list refresh
 			// between render and click instead of sending an empty device id.
 			if (destination === "device" && !device) {
@@ -132,6 +150,8 @@ export function SessionExportFields({
 			return writeOutcome(
 				await api.writeSessionExport(narratorId, {
 					...options,
+					// Narrowed by the guard above: only a CLI format reaches this branch.
+					format: format as SessionFormat,
 					location,
 				}),
 			);
@@ -186,8 +206,8 @@ export function SessionExportFields({
 			{destination !== "download" ? (
 				<TextInput
 					label={t("details.sessionExport.root")}
-					description={t("details.sessionExport.rootHint", { dir: configDir })}
-					placeholder={configDir}
+					description={t("details.sessionExport.rootHint", { dir: configDir ?? "" })}
+					placeholder={configDir ?? undefined}
 					value={root}
 					onChange={(event) => setRoot(event.currentTarget.value)}
 					disabled={disabled}
