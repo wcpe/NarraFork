@@ -155,3 +155,83 @@ export function buildSessionDownload(result: SessionExportResult): SessionDownlo
 export function formatConfigDirName(format: InterchangeFormat): string {
 	return format === "claude-code" ? ".claude" : ".codex";
 }
+
+/**
+ * Manifest written next to the per-narrator files in a batch archive.
+ *
+ * The archive is meant to be re-imported as a whole, so it names exactly which
+ * narrators it contains and repeats every warning the exporter raised. A narrator
+ * that failed to export is listed with its error instead of being silently absent —
+ * a batch that quietly drops three of ten sessions is worse than one that says so.
+ */
+export interface BatchManifestEntry {
+	narratorId: string;
+	title: string | null;
+	file: string | null;
+	messageCount: number;
+	warnings: Array<{ kind: string; count: number; sample?: string }>;
+	error?: string;
+}
+
+export interface BatchManifest {
+	format: "narrafork-batch";
+	version: 1;
+	exportedAt: string;
+	/** Files are importable as-is; the manifest only describes them. */
+	entries: BatchManifestEntry[];
+}
+
+/** A file bound for the archive, already serialized. */
+export interface BatchFile {
+	name: string;
+	content: string;
+}
+
+export function manifestFileName(): string {
+	return "manifest.json";
+}
+
+/**
+ * Build the `.zip` for a batch export.
+ *
+ * Entries are appended one at a time as the caller yields them, so a batch of large
+ * narrators never materialises every transcript at once: the generator only holds
+ * the one it is currently appending.
+ */
+export function buildBatchArchive(input: {
+	baseName: string;
+	manifest: BatchManifest;
+	files: AsyncIterable<BatchFile>;
+}): SessionDownload {
+	const archive = archiver("zip", { zlib: { level: 6 } });
+	const body = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			archive.on("data", (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
+			archive.on("end", () => controller.close());
+			archive.on("error", (error: Error) => controller.error(error));
+			try {
+				for await (const file of input.files) {
+					archive.append(file.content, { name: file.name });
+				}
+				// Written last: a truncated archive is then obviously incomplete, because
+				// the manifest that explains it never lands.
+				archive.append(`${JSON.stringify(input.manifest, null, 2)}\n`, {
+					name: manifestFileName(),
+				});
+				void archive.finalize();
+			} catch (error) {
+				archive.abort();
+				controller.error(error);
+			}
+		},
+		cancel() {
+			archive.abort();
+		},
+	});
+	return {
+		fileName: `${safeName(input.baseName, "narrafork-sessions")}.zip`,
+		contentType: "application/zip",
+		body,
+		placement: null,
+	};
+}

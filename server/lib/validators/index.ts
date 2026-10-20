@@ -238,6 +238,9 @@ export {
 	sessionExportToSchema,
 	sessionImportFromPathSchema,
 	sessionImportUploadFieldsSchema,
+	SESSION_BATCH_IMPORT_MAX_FILES,
+	providerBatchExportSchema,
+	sessionBatchExportSchema,
 	sessionInterchangeFormatSchema,
 	sessionScanQuerySchema,
 } from "./session-interchange";

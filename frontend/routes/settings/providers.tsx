@@ -73,6 +73,7 @@ import {
 	TokenDanceFreshSettingsError,
 	tokenDanceDraftSnapshot,
 } from "../../components/providers/tokendance-flow";
+import { ProviderBundleModal } from "../../components/settings/ProviderBundleModal";
 import { useCurrentUser } from "../../hooks/useAuth";
 import { modelCatalogKeys } from "../../hooks/useModelCatalog";
 import { useAllModels } from "../../hooks/useModels";
@@ -226,6 +227,7 @@ function SettingsProvidersPage() {
 	const consumeRestoredAddPage = useCallback(() => setRestoredAddPage(undefined), []);
 	const [restoreError, setRestoreError] = useState(false);
 	const [restoreFetchError, setRestoreFetchError] = useState(false);
+	const [bundleModalOpened, setBundleModalOpened] = useState(false);
 	const [returnEpoch, setReturnEpoch] = useState(0);
 	const draftActorRef = useRef(user?.id);
 	draftActorRef.current = user?.id;
@@ -1341,6 +1343,7 @@ function SettingsProvidersPage() {
 					{t("tokendance.draftUnavailable")}
 				</Alert>
 			)}
+			<ProviderBundleModal opened={bundleModalOpened} onClose={() => setBundleModalOpened(false)} />
 			<Box
 				style={{
 					height: isMobile ? undefined : "calc(100vh - 80px)",
@@ -1360,6 +1363,9 @@ function SettingsProvidersPage() {
 				>
 					<Group gap="xs">
 						<Title order={2}>{t("providersTitle")}</Title>
+						<Button size="xs" variant="subtle" onClick={() => setBundleModalOpened(true)} ml="auto">
+							{t("providersBundleButton")}
+						</Button>
 					</Group>
 					<CredentialMigrationAlert settings={settings} />
 					{!settingsFeatureCapability.patchSupported && (

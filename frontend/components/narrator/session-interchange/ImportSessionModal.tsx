@@ -34,6 +34,7 @@ import { api } from "../../../lib/api";
 import type {
 	SessionCandidate,
 	SessionFormat,
+	SessionBatchImportResult,
 	SessionImportResult,
 	SessionLocation,
 } from "../../../lib/api/session-interchange";
@@ -238,6 +239,8 @@ export function ImportSessionModal({ opened, onClose, onImported }: ImportSessio
 	const [model, setModel] = useState("");
 	const [progress, setProgress] = useState<number | null>(null);
 	const [result, setResult] = useState<SessionImportResult | null>(null);
+	// Set when several NarraFork JSONs were imported at once; shown as a per-file summary.
+	const [batch, setBatch] = useState<SessionBatchImportResult | null>(null);
 
 	const availableSources = availableImportSources(targets.isAdmin, targets.devices.length);
 	// A tab whose source disappeared (devices went offline) falls back to upload
@@ -313,6 +316,12 @@ export function ImportSessionModal({ opened, onClose, onImported }: ImportSessio
 		onSuccess: (data) => {
 			setProgress(null);
 			void qc.invalidateQueries({ queryKey: ["narrators"] });
+			if ("results" in data) {
+				// A batch reports per file, so it always lands on the summary step: the
+				// caller needs to see which files imported and which were refused.
+				setBatch(data);
+				return;
+			}
 			if (data.warnings.length > 0) {
 				// Keep the modal open so the warnings are read before leaving.
 				setResult(data);
@@ -361,7 +370,29 @@ export function ImportSessionModal({ opened, onClose, onImported }: ImportSessio
 			size="lg"
 		>
 			<Stack gap="md">
-				{result ? (
+				{batch ? (
+					<Stack gap="sm">
+						<Text size="sm">
+							{t("sessionInterchange.batchImportDone", { count: batch.importedCount })}
+						</Text>
+						<Stack gap={4}>
+							{batch.results.map((entry) => (
+								<Group key={entry.file} gap="xs" wrap="nowrap">
+									<Text size="xs" style={{ flex: 1 }} truncate>
+										{entry.file}
+									</Text>
+									<Text size="xs" c={entry.error ? "red" : "dimmed"}>
+										{entry.error
+											? t("sessionInterchange.batchImportFailed", { error: entry.error })
+											: t("sessionInterchange.batchImportOk", {
+													count: entry.messageCount ?? 0,
+												})}
+									</Text>
+								</Group>
+							))}
+						</Stack>
+					</Stack>
+				) : result ? (
 					<Stack gap="sm">
 						<Text size="sm">
 							{t("sessionInterchange.importDone", { count: result.messageCount })}
@@ -545,7 +576,9 @@ export function ImportSessionModal({ opened, onClose, onImported }: ImportSessio
 				)}
 
 				<Group justify="flex-end">
-					{result ? (
+					{batch ? (
+						<Button onClick={handleClose}>{tc("close")}</Button>
+					) : result ? (
 						<Button onClick={() => finish(result)}>{t("sessionInterchange.openNarrator")}</Button>
 					) : (
 						<>

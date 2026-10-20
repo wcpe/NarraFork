@@ -53,9 +53,11 @@ const ImportSessionModal = lazy(() =>
 	importImportSessionModal().then((m) => ({ default: m.ImportSessionModal })),
 );
 
-function preloadImportSessionModal(): void {
-	void importImportSessionModal().catch(() => {});
-}
+const BatchExportModal = lazy(() =>
+	import("../../components/narrator/session-interchange/BatchExportModal").then((m) => ({
+		default: m.BatchExportModal,
+	})),
+);
 
 interface NarratorSearchParams extends NarratorListSearchParams {
 	create?: boolean;
@@ -107,6 +109,8 @@ function NarratorsPage() {
 	const archiveNarrator = useArchiveNarrator();
 	const [opened, { open, close }] = useDisclosure(false);
 	const [importOpened, { open: openImport, close: closeImport }] = useDisclosure(false);
+	const [batchExportOpened, { open: openBatchExport, close: closeBatchExport }] =
+		useDisclosure(false);
 	const { t } = useTranslation("narrators");
 	const { t: tn } = useTranslation("narrator");
 	const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
@@ -230,6 +234,9 @@ function NarratorsPage() {
 					<Button variant="subtle" component={Link} to="/narrators/archived">
 						{t("viewArchived")}
 					</Button>
+					<Button variant="default" onClick={openBatchExport}>
+						{t("sessionInterchange.batchExportButton")}
+					</Button>
 					<Button
 						variant="default"
 						onPointerEnter={preloadImportSessionModal}
@@ -259,6 +266,9 @@ function NarratorsPage() {
 					</Group>
 					<Group gap="xs">
 						<NarratorListExtraFiltersButton state={listState} onChange={setSearch} />
+						<Button size="xs" variant="default" onClick={openBatchExport}>
+							{t("sessionInterchange.batchExportButton")}
+						</Button>
 						<Button
 							size="xs"
 							variant="default"
@@ -351,6 +361,12 @@ function NarratorsPage() {
 			)}
 
 			<CreateNarratorLazyModal opened={opened} onClose={close} onCreated={handleCreated} />
+
+			{batchExportOpened && (
+				<Suspense fallback={null}>
+					<BatchExportModal opened={batchExportOpened} onClose={closeBatchExport} />
+				</Suspense>
+			)}
 
 			{importOpened && (
 				<Suspense fallback={null}>

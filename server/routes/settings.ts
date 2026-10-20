@@ -95,6 +95,7 @@ import {
 	codexTierOrderSchema,
 	commandBlacklistEntrySchema,
 	commandWhitelistEntrySchema,
+	providerBatchExportSchema,
 	whitelistDirEntrySchema,
 } from "../lib/validators";
 import {
@@ -118,6 +119,13 @@ import {
 	commitProviderPrefixMigration,
 	planProviderPrefixNarratorMigration,
 } from "../services/provider-prefix-migration-service";
+import {
+	asProviderRecords,
+	buildProviderBundle,
+	parseProviderBundle,
+	planProviderImport,
+	providerBundleFileName,
+} from "../services/session-interchange/provider-bundle";
 import { getTokenDanceConnection } from "../services/tokendance-service";
 import { closeAllExternalNarratorConnections } from "../websocket/oauth-connection-registry";
 import { closeVNetConnections } from "../websocket/vnet-ws";
@@ -1334,6 +1342,59 @@ settingsRoutes.get("/", async (c) => {
 	return c.json(await buildSettingsResponse(settings, { admin: c.get("user").role === "admin" }));
 });
 
+/**
+ * Download provider configuration as one bundle.
+ *
+ * Admin-only: with `includeSecrets` this hands out live credentials, and even the
+ * redacted form describes the instance's whole upstream topology.
+ */
+settingsRoutes.get("/providers/export", requireAdmin, async (c) => {
+	const parsed = providerBatchExportSchema.safeParse(c.req.query());
+	if (!parsed.success)
+		throw new ValidationError(parsed.error.issues[0]?.message ?? "Invalid query");
+	const bundle = buildProviderBundle({
+		includeSecrets: parsed.data.includeSecrets,
+		providerIds: parsed.data.providerIds,
+	});
+	const fileName = providerBundleFileName();
+	const body = `${JSON.stringify(bundle, null, 2)}
+`;
+	return new Response(body, {
+		headers: {
+			"Content-Type": "application/json; charset=utf-8",
+			"Content-Disposition": `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
+			// Tells the UI whether this file is safe to hand around.
+			"X-Provider-Secrets": bundle.secrets,
+		},
+	});
+});
+
+/** Import a provider bundle. The patch goes through the ordinary settings write path. */
+settingsRoutes.post("/providers/import", requireAdmin, async (c) => {
+	const raw = await c.req.json().catch(() => null);
+	let bundle: ReturnType<typeof parseProviderBundle>;
+	try {
+		bundle = parseProviderBundle(raw);
+	} catch (error) {
+		throw new ValidationError(error instanceof Error ? error.message : String(error));
+	}
+	const plan = planProviderImport(bundle, {
+		custom: asProviderRecords(settings.customApiProviders),
+		openai: asProviderRecords(settings.openaiProviders),
+		anthropic: asProviderRecords(settings.anthropicProviders),
+		gemini: asProviderRecords(settings.geminiProviders),
+		nug: asProviderRecords(settings.nugProviders),
+	});
+	saveSettings({ ...settings, ...plan.patch });
+	return c.json({
+		added: plan.added,
+		updated: plan.updated,
+		skipped: plan.skipped,
+		secrets: bundle.secrets,
+	});
+});
 settingsRoutes.get("/runtime", (c) =>
 	c.json(buildRuntimeSettings(settings, c.get("user").role === "admin")),
 );

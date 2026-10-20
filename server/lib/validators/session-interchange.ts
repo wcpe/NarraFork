@@ -99,3 +99,22 @@ export const sessionExportDownloadQuerySchema = exportCommonSchema.extend({
 export const sessionExportToSchema = exportCommonSchema.extend({ location: sessionLocationSchema });
 
 export type SessionLocationInput = z.infer<typeof sessionLocationSchema>;
+
+/** Batch export: one archive containing a file per narrator. */
+export const sessionBatchExportSchema = z.object({
+	narratorIds: z.array(z.string().trim().min(1).max(128)).min(1).max(200),
+});
+
+/** Batch import: several NarraFork JSON files uploaded at once. */
+export const sessionBatchImportFieldsSchema = z.object({}).merge(importOverridesSchema);
+
+export const SESSION_BATCH_IMPORT_MAX_FILES = 50;
+
+/** Batch provider export; `includeSecrets` decides whether api keys are written. */
+export const providerBatchExportSchema = z.object({
+	includeSecrets: z
+		.union([z.boolean(), z.enum(["true", "false", "1", "0"])])
+		.optional()
+		.transform((value) => value === true || value === "true" || value === "1"),
+	providerIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+});

@@ -33,6 +33,7 @@ import { bodyLimit } from "hono/body-limit";
 import { activeDatabaseBackend } from "../db";
 import { AppError, ValidationError, zodValidationError } from "../lib/errors";
 import {
+	SESSION_BATCH_IMPORT_MAX_FILES,
 	sessionImportFromPathSchema,
 	sessionImportUploadFieldsSchema,
 	sessionScanQuerySchema,
@@ -263,6 +264,64 @@ export function createSessionInterchangeRoutes() {
 					throw new ValidationError("No session file uploaded (field 'files')");
 				if (uploads.length > UPLOAD_MAX_FILES) {
 					throw new ValidationError(`At most ${UPLOAD_MAX_FILES} files per upload`);
+				}
+
+				// Several NarraFork JSONs at once: a batch export, or a handful of files the
+				// user picked together. Each is imported into its own narrator; a failure is
+				// reported per file and does not roll back the ones that already succeeded,
+				// because re-uploading ten files to recover one is worse than a partial batch
+				// the caller can see.
+				if (fields.data.format === "narrafork" && uploads.length > 1) {
+					if (uploads.length > SESSION_BATCH_IMPORT_MAX_FILES) {
+						throw new ValidationError(
+							`At most ${SESSION_BATCH_IMPORT_MAX_FILES} sessions per batch upload`,
+						);
+					}
+					const results: Array<{
+						file: string;
+						narratorId?: string;
+						messageCount?: number;
+						warnings?: unknown;
+						error?: string;
+					}> = [];
+					for (const file of uploads) {
+						const name = baseName(file.name);
+						try {
+							if (file.size > SESSION_FILE_MAX_BYTES) {
+								throw new Error(`${name} exceeds the session file size limit`);
+							}
+							const session = parseNarraforkSession(new Uint8Array(await file.arrayBuffer()));
+							const imported = await importInterchangeSession(session, {
+								ownerUserId: principal.userId,
+								cwd: fields.data.cwd,
+								model: fields.data.model,
+								title: fields.data.title,
+								signal,
+								source: { format: "narrafork", location: "upload" },
+							});
+							results.push({
+								file: name,
+								narratorId: imported.narratorId,
+								messageCount: imported.messageCount,
+								warnings: imported.warnings,
+							});
+						} catch (error) {
+							if (signal?.aborted) throw error;
+							results.push({
+								file: name,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						}
+					}
+					const importedCount = results.filter((r) => r.narratorId).length;
+					if (importedCount === 0) {
+						// Nothing landed, so this is a failed request rather than a partial one.
+						throw new ValidationError(
+							results.map((r) => `${r.file}: ${r.error ?? "unknown error"}`).join("; ") ||
+								"No sessions could be imported",
+						);
+					}
+					return c.json({ results, importedCount }, 201);
 				}
 
 				// A NarraFork JSON is one self-describing document, not a JSONL stream: it is

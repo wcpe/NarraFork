@@ -60,6 +60,18 @@ export interface SessionImportOverrides {
 	title?: string;
 }
 
+/** Per-file outcome of a multi-file NarraFork import. */
+export interface SessionBatchImportResult {
+	results: Array<{
+		file: string;
+		narratorId?: string;
+		messageCount?: number;
+		warnings?: SessionWarning[];
+		error?: string;
+	}>;
+	importedCount: number;
+}
+
 export interface SessionImportResult {
 	narratorId: string;
 	subagentIds: string[];
@@ -89,6 +101,13 @@ export interface SessionExportWriteResult {
 	cwdExists: boolean;
 	resumeCommand: string;
 	warnings: SessionWarning[];
+}
+
+/** One narrator's outcome inside a batch archive; `error` is set when it was skipped. */
+export interface BatchManifestEntry {
+	narratorId: string;
+	file: string | null;
+	error: string | null;
 }
 
 export interface SessionExportDownload {
@@ -162,7 +181,7 @@ export const sessionInterchangeApi = {
 		files: File[],
 		input: { format: SessionFormat | "auto" } & SessionImportOverrides,
 		opts: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
-	): Promise<SessionImportResult> => {
+	): Promise<SessionImportResult | SessionBatchImportResult> => {
 		const form = new FormData();
 		for (const file of files) form.append("files", file);
 		form.append("format", input.format);
@@ -186,6 +205,68 @@ export const sessionInterchangeApi = {
 			throw new ApiError(error.message, res.status, error.data);
 		}
 		return (await res.json()) as SessionImportResult;
+	},
+
+	/**
+	 * Download provider configuration as one bundle.
+	 *
+	 * `includeSecrets` decides whether live API keys go into the file. The bundle
+	 * records that choice (`secrets: "included" | "omitted"`) so whoever opens it can
+	 * tell what they are holding.
+	 */
+	downloadProviderBundle: async (
+		includeSecrets: boolean,
+	): Promise<{ blob: Blob; fileName: string; secrets: string | null }> => {
+		const params = new URLSearchParams({ includeSecrets: includeSecrets ? "true" : "false" });
+		const res = await authorizedFetch(`${apiBase()}/settings/providers/export?${params}`);
+		if (!res.ok) {
+			const error = await readFetchError(res, "Provider export failed");
+			throw new ApiError(error.message, res.status, error.data);
+		}
+		return {
+			blob: await res.blob(),
+			fileName:
+				parseContentDispositionFileName(res.headers.get("Content-Disposition")) ??
+				"narrafork-providers.json",
+			secrets: res.headers.get("X-Provider-Secrets"),
+		};
+	},
+
+	importProviderBundle: async (bundle: unknown) =>
+		request<{ added: number; updated: number; skipped: number; secrets: string }>(
+			"/settings/providers/import",
+			{ method: "POST", body: JSON.stringify(bundle) },
+		),
+
+	/**
+	 * Several narrators as one zip, a NarraFork JSON per narrator.
+	 *
+	 * The manifest rides in a header so the UI can report per-narrator failures
+	 * without opening the archive.
+	 */
+	downloadBatchSessionExport: async (
+		narratorIds: readonly string[],
+	): Promise<{ blob: Blob; fileName: string; manifest: BatchManifestEntry[] }> => {
+		const res = await authorizedFetch(`${apiBase()}/narrators/batch/session-export`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ narratorIds }),
+		});
+		if (!res.ok) {
+			const error = await readFetchError(res, "Batch export failed");
+			throw new ApiError(error.message, res.status, error.data);
+		}
+		const encoded = res.headers.get("X-Batch-Manifest");
+		const manifest = encoded
+			? (JSON.parse(decodeURIComponent(encoded)) as BatchManifestEntry[])
+			: [];
+		return {
+			blob: await res.blob(),
+			fileName:
+				parseContentDispositionFileName(res.headers.get("Content-Disposition")) ??
+				"narrafork-sessions.zip",
+			manifest,
+		};
 	},
 
 	downloadSessionExport: async (

@@ -245,6 +245,7 @@ import {
 	revertScopeSchema,
 	segmentCompactSchema,
 	sendMessageSchema,
+	sessionBatchExportSchema,
 	sessionExportDownloadQuerySchema,
 	sessionExportToSchema,
 	setNarratorGitIdentitySchema,
@@ -553,6 +554,7 @@ import {
 	prepareLocalRevertPlan,
 } from "../services/revert-planner-local-access";
 import { searchService } from "../services/search-service";
+import { exportNarratorsToArchive } from "../services/session-interchange/batch-export";
 import { exportNarratorSession } from "../services/session-interchange/export";
 import { resolveSessionLocation } from "../services/session-interchange/locations";
 import { buildSessionDownload, writeSessionExport } from "../services/session-interchange/sinks";
@@ -4880,6 +4882,42 @@ narratorRoutes.get("/:id/export", async (c) => {
  * returned as-is; a session with subagents comes back as a zip laid out like the
  * CLI's config dir.
  */
+/**
+ * Download several narrators as one archive, a NarraFork JSON per narrator.
+ *
+ * The ids come from the client, so every one of them is re-checked for read access
+ * here: a batch endpoint that trusted the list would turn "I can read one" into
+ * "I can read any id I can guess". Access failures abort the whole request rather
+ * than producing a partial archive that looks complete.
+ */
+narratorRoutes.post("/batch/session-export", async (c) => {
+	const parsed = sessionBatchExportSchema.safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) throw zodValidationError(parsed.error);
+	const ids: string[] = [...new Set<string>(parsed.data.narratorIds)];
+	for (const id of ids) await requireNarratorAccess(c, id, "read");
+	const { download, manifest } = await exportNarratorsToArchive(ids, {
+		signal: c.req.raw.signal,
+	});
+	return new Response(download.body, {
+		headers: {
+			"Content-Type": download.contentType,
+			"Content-Disposition": `attachment; filename="${download.fileName.replace(/[^ -~]|"/g, "_")}"; filename*=UTF-8''${encodeURIComponent(download.fileName)}`,
+			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
+			// Lets the client report per-narrator failures without downloading the zip.
+			"X-Batch-Manifest": encodeURIComponent(
+				JSON.stringify(
+					manifest.entries.map((entry) => ({
+						narratorId: entry.narratorId,
+						file: entry.file,
+						error: entry.error ?? null,
+					})),
+				),
+			),
+		},
+	});
+});
+
 narratorRoutes.get("/:id/session-export", async (c) => {
 	const id = c.req.param("id");
 	const parsed = sessionExportDownloadQuerySchema.safeParse(c.req.query());
