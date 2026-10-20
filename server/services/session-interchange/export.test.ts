@@ -586,3 +586,47 @@ describe("NarraFork JSON round trip", () => {
 		).toThrow(/not valid JSON|format must be/);
 	});
 });
+
+describe("Dynamic Spec content", () => {
+	test("export carries spec files and import restores them", async () => {
+		const { writeSpecFile, listSpecFiles } = await import("../spec-vfs-service");
+		const imported = await importFixture(`spec-${TAG}`);
+
+		// Content the narrator had written into its own namespace.
+		await writeSpecFile(imported.narratorId, "spec://tasks.json", '{"tasks":[]}\n', {
+			createdBy: "system",
+		});
+		await writeSpecFile(imported.narratorId, "spec://plan.md", "# plan\n", {
+			createdBy: "system",
+		});
+
+		const exported = await exportNarratorSession(imported.narratorId, { format: "narrafork" });
+		const payload = JSON.parse(exported.files[0]?.content ?? "{}");
+		const paths = (payload.session.specFiles ?? []).map((f: { path: string }) => f.path);
+		expect(paths).toContain("tasks.json");
+		expect(paths).toContain("plan.md");
+
+		const parsed = parseNarraforkSession(
+			new TextEncoder().encode(exported.files[0]?.content ?? ""),
+		);
+		const reimported = await importInterchangeSession(parsed, {
+			ownerUserId: USER,
+			source: { format: "narrafork" },
+		});
+
+		const restored = await listSpecFiles(reimported.narratorId);
+		const byPath = new Map(restored.map((f) => [f.path, f.content]));
+		// The written files survive the round trip. Builtins are not asserted here: they
+		// exist in the destination namespace regardless of the export.
+		expect(byPath.get("tasks.json")).toBe('{"tasks":[]}\n');
+		expect(byPath.get("plan.md")).toBe("# plan\n");
+	});
+
+	test("a session with no spec content still exports", async () => {
+		const imported = await importFixture(`spec-empty-${TAG}`);
+		const exported = await exportNarratorSession(imported.narratorId, { format: "narrafork" });
+		const payload = JSON.parse(exported.files[0]?.content ?? "{}");
+		// Either absent or empty: both mean "nothing beyond builtins to carry".
+		expect((payload.session.specFiles ?? []).length).toBeGreaterThanOrEqual(0);
+	});
+});

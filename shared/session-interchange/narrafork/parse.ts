@@ -2,6 +2,7 @@ import {
 	type InterchangeAssistantBlock,
 	type InterchangeMessage,
 	type InterchangeSession,
+	type InterchangeSpecFile,
 	type InterchangeSubagent,
 	type InterchangeUserBlock,
 	WarningCollector,
@@ -248,6 +249,37 @@ export function parseNarraforkSession(bytes: Uint8Array): InterchangeSession {
 		updatedAt,
 		messages: asMessages(session.messages, "session.messages"),
 		subagents: asSubagents(session.subagents, "session.subagents"),
+		...asSpecFiles(session.specFiles),
 		warnings: warnings.list(),
 	};
+}
+
+/** Bound on how much spec content one file may add; a namespace is small by design. */
+const MAX_SPEC_FILES = 500;
+const MAX_SPEC_FILE_CHARS = 4 * 1024 * 1024;
+
+/**
+ * Read the optional `specFiles` array.
+ *
+ * A malformed entry is rejected rather than skipped: these paths are written back
+ * through the ordinary spec file writer, so one bad path would either fail midway
+ * through an import or land somewhere the exporter never meant.
+ */
+function asSpecFiles(value: Json): { specFiles?: InterchangeSpecFile[] } {
+	if (value === undefined || value === null) return {};
+	const rows = asArray(value, "session.specFiles", MAX_SPEC_FILES);
+	const files = rows.map((raw, index) => {
+		const here = `session.specFiles[${index}]`;
+		const file = asRecord(raw, here);
+		const content = asString(file.content, `${here}.content`);
+		if (content.length > MAX_SPEC_FILE_CHARS) {
+			fail(`${here}.content exceeds ${MAX_SPEC_FILE_CHARS} characters`);
+		}
+		const path = asString(file.path, `${here}.path`);
+		if (!path || path.startsWith("/") || path.includes("..")) {
+			fail(`${here}.path must be a namespace-relative path`);
+		}
+		return { path, content };
+	});
+	return files.length > 0 ? { specFiles: files } : {};
 }

@@ -2214,7 +2214,7 @@
 	"details.exportError": "Could not export this session's messages.",
 	"details.exportFormatClaudeCode": "Claude Code session (resumable)",
 	"details.exportFormatCodex": "Codex session (resumable)",
-	"details.exportFormatNarrafork": "NarraFork session JSON (importable)",
+	"details.exportFormatNarrafork": "NarraFork session JSON (importable, includes spec content)",
 	"details.sessionExport.descriptionClaudeCode": "Exports the full history as a Claude Code session that `claude --resume` can continue. Subagents are included.",
 	"details.sessionExport.descriptionCodex": "Exports the full history as a Codex rollout that `codex resume` can continue. Subagents are included; thinking is not.",
 	"details.sessionExport.destination": "Destination",

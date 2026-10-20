@@ -42,6 +42,7 @@ import {
 	type InterchangeFormat,
 	type InterchangeMessage,
 	type InterchangeSession,
+	type InterchangeSpecFile,
 	type InterchangeSubagent,
 	type InterchangeUserBlock,
 	type InterchangeWarning,
@@ -61,6 +62,7 @@ import {
 	iterateNarratorTranscript,
 	resolveTranscriptScope,
 } from "../narrator-export";
+import { listSpecFiles } from "../spec-vfs-service";
 /**
  * Ceiling on the characters one export may hold in memory, subagents included.
  *
@@ -643,7 +645,37 @@ export async function narratorToInterchange(
 		messages,
 		subagents,
 		warnings: warnings.list(),
+		// Read last and never fatal: the transcript is the export's reason to exist, so a
+		// namespace that cannot be read must not turn a complete session into a failed
+		// one. The warning says the spec content is missing.
+		...(await readSpecFilesForExport(narrator.id, warnings)),
 	};
+}
+
+/**
+ * The narrator's `spec://` namespace, flattened for the interchange model.
+ *
+ * A subagent shares its parent's namespace, so its files are already in the parent's
+ * export; reading them again per child would duplicate the same content once per
+ * subagent.
+ */
+async function readSpecFilesForExport(
+	narratorId: string,
+	warnings: WarningCollector,
+): Promise<{ specFiles?: InterchangeSpecFile[] }> {
+	try {
+		const files = await listSpecFiles(narratorId);
+		if (files.length === 0) return {};
+		return {
+			specFiles: files.map((file) => ({ path: file.path, content: file.content })),
+		};
+	} catch (error) {
+		warnings.add(
+			"missing_subagent",
+			`spec files unavailable: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return {};
+	}
 }
 
 // ── Writing ────────────────────────────────────────────────────────────────

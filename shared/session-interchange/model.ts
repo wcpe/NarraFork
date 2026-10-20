@@ -155,6 +155,23 @@ export interface InterchangeSession {
 	messages: InterchangeMessage[];
 	subagents: InterchangeSubagent[];
 	warnings: InterchangeWarning[];
+	/**
+	 * Files the narrator's Dynamic Spec namespace holds (`spec://tasks.json`, planning
+	 * notes, any extra `spec://*.md`).
+	 *
+	 * Optional because only a NarraFork export can carry them: a Claude Code or Codex
+	 * transcript has no counterpart, and those parsers leave this undefined. Builtin
+	 * files are included too — a namespace reads back as the user saw it, not just the
+	 * subset that happened to be written.
+	 */
+	specFiles?: InterchangeSpecFile[];
+}
+
+/** One file in a narrator's `spec://` namespace. */
+export interface InterchangeSpecFile {
+	/** Namespace-relative path, e.g. `tasks.json`. */
+	path: string;
+	content: string;
 }
 
 /** Accumulates warnings by kind so a long transcript reports counts, not one row per line. */

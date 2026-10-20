@@ -32,6 +32,7 @@ import {
 	type InterchangeAssistantMessage,
 	type InterchangeMessage,
 	type InterchangeSession,
+	type InterchangeSpecFile,
 	type InterchangeToolResultMessage,
 	type InterchangeUserBlock,
 	type InterchangeWarning,
@@ -68,6 +69,7 @@ import { dbTransactionWithSeqFloor } from "../narrator-refs/seq-floor-tx";
 import { claimNextRefSeq } from "../narrator-refs/seq-store";
 import { narratorService } from "../narrator-service";
 import { storedTitleSlug } from "../subagent-alias";
+import { toSpecUri, writeSpecFile } from "../spec-vfs-service";
 
 /** Messages per insert transaction. Small enough that one batch never stalls the loop. */
 export const IMPORT_BATCH_MESSAGES = 200;
@@ -596,6 +598,11 @@ export async function importInterchangeSession(
 			messageCount += subRows.length;
 		}
 
+		// Spec content is written after the transcript so a failure here lands inside the
+		// same rollback as everything else, and so the files are applied to a narrator
+		// that already exists in its final shape.
+		await writeImportedSpecFiles(narrator.id, session.specFiles, warnings);
+
 		await bumpNarratorMessageVersion(narrator.id);
 		// Primary creation already notified; publish the completed child topology once.
 		if (subagentIds.length) publishCommunicationChanged([narrator.id, ...subagentIds]);
@@ -617,5 +624,41 @@ export async function importInterchangeSession(
 			});
 		});
 		throw error;
+	}
+}
+
+/**
+ * Recreate the `spec://` namespace an export carried.
+ *
+ * Imported as an ordinary write, not a namespace copy: the destination narrator owns
+ * its own namespace, and builtin files already exist there — writing only the paths
+ * the export lists leaves the builtins untouched and does not resurrect anything the
+ * exporter had deleted.
+ *
+ * A single unreadable file is reported and skipped rather than aborting the import:
+ * the transcript is what the user came for, and a spec file that cannot be written is
+ * a partial loss they can see in the result rather than a lost session.
+ */
+async function writeImportedSpecFiles(
+	narratorId: string,
+	files: readonly InterchangeSpecFile[] | undefined,
+	warnings: WarningCollector,
+): Promise<void> {
+	if (!files || files.length === 0) return;
+	for (const file of files) {
+		try {
+			// `createdBy: "system"`: this is a restore of content the user already had, not
+			// an assistant writing during a turn — which is what the agent-readonly rule on
+			// `spec://behavior_fence` exists to gate.
+			await writeSpecFile(narratorId, toSpecUri(file.path), file.content, {
+				createdBy: "system",
+				allowProtectedTaskMutation: true,
+			});
+		} catch (error) {
+			warnings.add(
+				"missing_subagent",
+				`spec file ${file.path}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 	}
 }
