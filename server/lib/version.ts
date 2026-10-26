@@ -41,9 +41,15 @@ if (!isCompiledRuntime() && existsSync(pkgPath)) {
 		// git not available
 	}
 } else {
-	// Compiled binaries always use their embedded metadata, even inside a checkout.
+	// 编译产物始终用自己的内嵌元数据，即使在 checkout 内运行也一样。
+	//
+	// 这里刻意同步读取：`await import()` 会给本模块引入顶层 await，Bun 的打包器
+	// 随后会拒绝任何传递依赖到本文件的 `require()`（例如
+	// token-recalculation-protocol → settings → codex-manager → user-agent）。字面量
+	// 说明符能让生成的模块留在可执行产物里；源码 checkout 中它不存在，require 抛错，
+	// 由下面的 catch 转成「没有构建信息」的默认值。
 	try {
-		const mod = (await import("@server/generated/build-info")) as {
+		const mod = require("@server/generated/build-info") as {
 			buildVersion: string;
 			buildCommit: string;
 			buildPlatform?: string;

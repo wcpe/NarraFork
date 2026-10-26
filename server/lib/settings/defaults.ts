@@ -8,7 +8,7 @@ import {
 	DEFAULT_RECORDING_REQUEST_BYTES,
 	DEFAULT_RECORDING_RESPONSE_BYTES,
 } from "@shared/request-recording";
-import { DEFAULT_CODEX_TIER_ORDER } from "../codex-manager";
+import { DEFAULT_CODEX_TIER_ORDER } from "../codex-tier-order";
 import { DEFAULT_DISK_SAFETY } from "../disk-safety-config";
 import type { FieldDoc, NarraForkSettings } from "./types";
 import { DEFAULT_UPDATE_SETTINGS } from "./update-source";
