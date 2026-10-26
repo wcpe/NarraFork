@@ -2139,6 +2139,9 @@ function NarratorPanelBody({
 		[queuedMessages],
 	);
 
+	// 消息右键菜单里的“复制叙述者 ID / 会话链接”，供另一个 agent 引用本会话。
+	const communicationMenuItems = useNarratorCommunicationMenuItems({ narratorId });
+
 	// Single-block action handlers for the vlist message list. Memoized so the
 	// object identity is stable across renders — the vlist interaction layer
 	// keys its per-row payloads off this and must not rebuild them every render.
@@ -2169,6 +2172,7 @@ function NarratorPanelBody({
 			// the destination, which leaves those rows inert rather than dead-clickable.
 			onOpenKnowledgeEntry: handleOpenKnowledgeEntry,
 			onOpenSpecFile: handleOpenSpecFile,
+			customMessageActions: () => communicationMenuItems,
 		}),
 		[
 			forkHandler,
@@ -2193,6 +2197,7 @@ function NarratorPanelBody({
 			handleOpenFilePanel,
 			handleOpenKnowledgeEntry,
 			handleOpenSpecFile,
+			communicationMenuItems,
 		],
 	);
 
@@ -2923,6 +2928,8 @@ function NarratorPanelBody({
 			totalTokens={promptTokens}
 			snapshot={contextSnapshot}
 			target={contextRingNode}
+			// 没有 dock 的表面（移动端）无处承载这个面板，入口按设计省略。
+			onOpenDetail={dock ? () => dock.openToolPanel("context") : undefined}
 		>
 			<Menu.Label c="dimmed" fz={10}>
 				{t("activeThresholds", {

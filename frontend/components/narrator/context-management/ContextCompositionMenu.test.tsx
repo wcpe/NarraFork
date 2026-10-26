@@ -587,3 +587,29 @@ test("实时快照占用立即更新面板，分类分母不受快照字符数�
 	])
 		expect(container.textContent).not.toContain(word);
 });
+
+test("详情入口只在宿主给得出停靠面板时出现，点击即回调", async () => {
+	await act(() =>
+		root.render(createElement(ContextCompositionPanel, { opened: true, narratorId: "test" })),
+	);
+	expect(container.querySelector('[data-testid="context-composition-open-detail"]')).toBe(null);
+
+	let opened = 0;
+	await act(() =>
+		root.render(
+			createElement(ContextCompositionPanel, {
+				opened: true,
+				narratorId: "test",
+				onOpenDetail: () => {
+					opened += 1;
+				},
+			}),
+		),
+	);
+	const trigger = container.querySelector(
+		'[data-testid="context-composition-open-detail"]',
+	) as HTMLElement | null;
+	expect(trigger).not.toBe(null);
+	await act(() => trigger?.click());
+	expect(opened).toBe(1);
+});
