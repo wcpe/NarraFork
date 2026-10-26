@@ -9,6 +9,7 @@ import { narrators, narratorWorktreeResources, projects, users } from "../db/sch
 import { localBackend } from "../lib/agent/execution/registry";
 import { generateId } from "../lib/id";
 import { getNarraforkPath } from "../lib/narrafork-home";
+import { pathsEqualForOS } from "../lib/platform-path";
 import { safeSpawn } from "../lib/spawn";
 import { gitWorkspaceIdentity } from "./git-workspace";
 import { FileWorktreeJournal, worktreeProposalHash } from "./narrator-worktree-journal";
@@ -262,7 +263,9 @@ describe("narrator worktree protection and storage cleanup", () => {
 					{ workspaceKey: target.workspace.workspaceKey },
 					signal(),
 				)
-			).entries.some((entry) => entry.path === prepared.destinationPath),
+			).entries.some((entry) =>
+				pathsEqualForOS(entry.path, prepared.destinationPath, process.platform),
+			),
 		).toBe(true);
 		// Remaining durable DB ownership alone protects it.
 		await assertProtected(prepared.destinationPath);
@@ -407,7 +410,10 @@ describe("narrator worktree protection and storage cleanup", () => {
 		// Receipt protection remains independently durable even once its files are gone.
 		await removeReceipts();
 		await assertProtected(receiptPath);
-		expect(await readFile(join(receiptPath, "tracked.txt"), "utf8")).toBe("initial\n");
+		// 行尾同样受 core.autocrlf 影响，只断言行内容本身。
+		expect((await readFile(join(receiptPath, "tracked.txt"), "utf8")).replace(/\r\n/g, "\n")).toBe(
+			"initial\n",
+		);
 	});
 
 	test("ordinary journal publication after migration does not invent an owner", async () => {
@@ -451,12 +457,23 @@ describe("narrator worktree protection and storage cleanup", () => {
 			freedBytes: 0,
 		});
 
-		expect(await readFile(join(clean, "tracked.txt"), "utf8")).toBe("initial\n");
+		// 检出内容受 core.autocrlf 影响（Windows 开发机上是 CRLF），断言只关心行本身。
+		expect((await readFile(join(clean, "tracked.txt"), "utf8")).replace(/\r\n/g, "\n")).toBe(
+			"initial\n",
+		);
 		await assertDirty(dirtyPath);
 		expect(await Bun.file(join(unknown, "tracked.txt")).exists()).toBe(true);
 		expect(await readFile(join(random, "marker.bin"))).toEqual(binary);
 		const worktrees = await git(["worktree", "list", "--porcelain"]);
-		for (const path of [clean, dirtyPath, unknown]) expect(worktrees).toContain(path);
+		// git 在 Windows 上按 `C:/...` 输出，而本地路径是 `C:\...`；按平台语义比较。
+		const listedPaths = worktrees
+			.split(/\r?\n/)
+			.filter((line) => line.startsWith("worktree "))
+			.map((line) => line.slice("worktree ".length));
+		for (const path of [clean, dirtyPath, unknown])
+			expect(listedPaths.some((listed) => pathsEqualForOS(listed, path, process.platform))).toBe(
+				true,
+			);
 		for (const branch of ["chapter/clean-Ab1234", "chapter/dirty-Cd1234", "ordinary-user-branch"])
 			expect(await git(["rev-parse", "--verify", `refs/heads/${branch}`])).toMatch(
 				/^[0-9a-f]{40}$/,
