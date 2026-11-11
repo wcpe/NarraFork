@@ -194,5 +194,8 @@
 	"pinToSidebarFailed": "Could not pin it to the sidebar",
 	"unpinFromSidebarFailed": "Could not unpin it from the sidebar",
 	"recentTabCoordinatorLabel": "coordinator",
-	"teamTabWaiting": "{{count}} waiting on you"
+	"teamTabWaiting": "{{count}} waiting on you",
+	"teamTabPendingApprovals": "{{count}} pending approval(s)",
+	"modelGroupingOn": "Grouping by model (click to turn off)",
+	"modelGroupingOff": "Group by model"
 }

@@ -59,6 +59,53 @@ export interface RecentTabDragModel {
 export interface FolderViewOptions {
 	/** Explicit per-folder display chosen by the user (absent = expanded). */
 	displayOf: (folderId: string) => FolderDisplay | undefined;
+	/** Preview count when the folder has none of its own. */
+	defaultPreview: number;
+	/** A member that must stay visible even when the preview would hide it (the open page). */
+	isForcedVisible?: (tab: RecentTab) => boolean;
+	/** Overrides the stored preview count (a strip being dragged previews its new count). */
+	previewCountOf?: (folderId: string) => number | undefined;
+	/**
+	 * 按模型聚合显示：未置顶、且不属于文件夹的顶层会话行会按模型相邻排列。
+	 *
+	 * 只改显示顺序，不写回持久化的 sort_order —— 关掉开关就回到用户原来的顺序。
+	 * 文件夹与其成员、以及置顶分区都不参与聚合，否则会打乱 folder 的连续布局。
+	 */
+	groupByModel?: boolean;
+}
+
+/** One model一组的稳定分组：组内保持原有相对顺序，组间按首次出现顺序。 */
+function groupRowsByModel(rows: RecentTabRow[]): RecentTabRow[] {
+	if (rows.length < 2) return rows;
+	const bucketOf = (row: RecentTabRow): string | null => {
+		if (row.kind !== "tab") return null;
+		if (row.tab.pinned) return null;
+		if (row.tab.folderId) return null;
+		if (row.tab.type !== "narrator" && row.tab.type !== "subagent") return null;
+		// 模型未知（尚未取到运行时补丁，或引用了失效模型）不参与聚合：把一堆无关的
+		// 会话塞进同一个“未知”组，反而比原顺序更难找。
+		return row.tab.model ?? null;
+	};
+	const order: string[] = [];
+	const buckets = new Map<string, RecentTabRow[]>();
+	const slots: number[] = [];
+	rows.forEach((row, index) => {
+		const key = bucketOf(row);
+		if (key === null) return;
+		if (!buckets.has(key)) {
+			buckets.set(key, []);
+			order.push(key);
+		}
+		buckets.get(key)?.push(row);
+		slots.push(index);
+	});
+	if (slots.length < 2) return rows;
+	const flattened = order.flatMap((key) => buckets.get(key) ?? []);
+	const next = [...rows];
+	slots.forEach((slot, i) => {
+		next[slot] = flattened[i] as RecentTabRow;
+	});
+	return next;
 }
 
 export function folderView(
@@ -75,7 +122,9 @@ export function createRecentTabDragModel(
 	tabs: RecentTab[],
 	options: FolderViewOptions,
 ): RecentTabDragModel {
-	const rows = groupRecentTabRows(tabs);
+	const rows = options.groupByModel
+		? groupRowsByModel(groupRecentTabRows(tabs))
+		: groupRecentTabRows(tabs);
 	const folderViews = new Map<string, FolderView>();
 	const entries = new Map<string, RecentTabDragEntry>();
 	for (const row of rows) {

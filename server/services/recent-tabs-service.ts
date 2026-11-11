@@ -1943,6 +1943,8 @@ export async function getRuntimePatches(
 				// A team session this user can only read has no "waiting for you" alerts.
 				teamOnlooker: tab.teamOnlooker === true,
 				teamSession: tab.teamSession === true,
+				// 侧栏按模型分组的依据；未知或不可读时为 null，分组会把它归到“其他”。
+				model: tab.model ?? null,
 				...(tab.type === "team"
 					? {
 							pendingApprovalCount: numberOrNull(tab.pendingApprovalCount),

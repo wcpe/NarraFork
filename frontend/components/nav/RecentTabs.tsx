@@ -35,6 +35,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFolderDisplay } from "../../hooks/useFolderDisplay";
+import { useModelGrouping } from "../../hooks/useModelGrouping";
 import { useArchiveNarrator } from "../../hooks/useNarrator";
 import type { NarratorListWSEvent } from "../../hooks/useNarratorWS";
 import { useFsRevealCapability } from "../../hooks/usePlatform";
@@ -621,6 +622,9 @@ function ScopedRecentTabList({
 	const pendingKey = usePendingTabKey();
 	const { data: userPrefs } = useUserPreferences();
 	const { displays: folderDisplays, setDisplay: setFolderDisplay } = useFolderDisplay();
+	const { modelGrouping, toggleModelGrouping } = useModelGrouping();
+	/** Live preview count while a folder's strip is being dragged. */
+	const [previewDrag, setPreviewDrag] = useState<{ folderId: string; count: number } | null>(null);
 
 	// Stable refs for values used in callbacks — avoids putting `tabs`/`pathname`
 	// in useCallback deps which would invalidate React.memo on every WS update.
@@ -686,8 +690,30 @@ function ScopedRecentTabList({
 
 	/** Which members each folder shows: a collapsed folder highlights its header instead. */
 	const folderOptions = useMemo<FolderViewOptions>(
-		() => ({ displayOf: (folderId) => folderDisplays[folderId] }),
-		[folderDisplays],
+		() => ({
+			displayOf: (folderId) => folderDisplays[folderId],
+			defaultPreview: RECENT_TAB_FOLDER_DEFAULT_PREVIEW,
+			isForcedVisible: (member) => isTabActive(member, pathname),
+			groupByModel: modelGrouping,
+		}),
+		[folderDisplays, pathname, modelGrouping],
+	);
+	const effectiveFolderOptions = useMemo<FolderViewOptions>(
+		() =>
+			previewDrag
+				? {
+						...folderOptions,
+						displayOf: (folderId) =>
+							folderId === previewDrag.folderId ? "preview" : folderOptions.displayOf(folderId),
+						previewCountOf: (folderId) =>
+							folderId === previewDrag.folderId ? previewDrag.count : undefined,
+						// While resizing, the resized folder shows exactly N so the user sees what
+						// will be saved; other folders keep showing the open page.
+						isForcedVisible: (member) =>
+							member.folderId !== previewDrag.folderId && !!folderOptions.isForcedVisible?.(member),
+					}
+				: folderOptions,
+		[folderOptions, previewDrag],
 	);
 	const newFolderTitle = t("newFolderName");
 	const drag = useRecentTabsDrag({
@@ -1465,6 +1491,8 @@ function ScopedRecentTabList({
 								onArchive={handleArchive}
 								canArchive={ctxTab.type === "narrator"}
 								isFirst={ctxIsFirst}
+								onToggleModelGrouping={toggleModelGrouping}
+								modelGrouping={modelGrouping}
 								folder={
 									ctxIsFolder
 										? {

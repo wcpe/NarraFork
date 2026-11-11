@@ -47,6 +47,8 @@ export interface RecentTab extends PersistedRecentTab {
 	waitingSessionCount?: number | null;
 	teamCount?: number | null;
 	projectCountsCapped?: boolean;
+	/** Runtime-enriched: the narrator's current model reference, for model grouping. */
+	model?: string | null;
 	/** Persisted marker (see `PersistedRecentTab`): this narrator was spawned by a scheduled task. */
 	isScheduled?: boolean;
 }

@@ -20,6 +20,7 @@ import {
 import {
 	IconArchive,
 	IconArrowUp,
+	IconCheck,
 	IconChevronDown,
 	IconChevronRight,
 	IconClearAll,
@@ -28,6 +29,7 @@ import {
 	IconFolderOff,
 	IconFolderPlus,
 	IconFolderShare,
+	IconLayoutList,
 	IconPencil,
 	IconPin,
 	IconPinnedOff,
@@ -112,6 +114,9 @@ export interface TabContextMenuProps {
 	onArchive: () => void;
 	canArchive: boolean;
 	isFirst: boolean;
+	/** 视图选项：按模型聚合显示未分组的会话行。 */
+	onToggleModelGrouping?: () => void;
+	modelGrouping?: boolean;
 	/** "folder": pinning a folder member pins it inside its folder. */
 	pinScope: "list" | "folder";
 	/** Folder-only actions; null for any other row. */
@@ -249,6 +254,8 @@ export function TabContextMenu({
 	gitIdentityNarratorId,
 	gitIdentityFolderId,
 	detailsTab,
+	onToggleModelGrouping,
+	modelGrouping,
 	t,
 }: TabContextMenuProps) {
 	const gitIdentityVisibility = useGitIdentityVisibility();
@@ -361,6 +368,24 @@ export function TabContextMenu({
 								<Text size="sm">{t("leaveFolder")}</Text>
 							</Group>
 						</UnstyledButton>
+					)}
+					{onToggleModelGrouping && (
+						<>
+							<Divider />
+							<UnstyledButton
+								px="xs"
+								py={4}
+								onClick={onToggleModelGrouping}
+								style={{ borderRadius: 4 }}
+							>
+								<Group gap={8} wrap="nowrap">
+									{modelGrouping ? <IconCheck size={14} /> : <IconLayoutList size={14} />}
+									<Text size="sm">
+										{t(modelGrouping ? "modelGroupingOn" : "modelGroupingOff")}
+									</Text>
+								</Group>
+							</UnstyledButton>
+						</>
 					)}
 					{folder && (
 						<UnstyledButton px="xs" py={4} onClick={folder.onDissolve} style={{ borderRadius: 4 }}>

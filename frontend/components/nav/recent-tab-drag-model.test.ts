@@ -187,3 +187,57 @@ describe("projectRecentTabDragOrder", () => {
 		]);
 	});
 });
+
+describe("model grouping", () => {
+	const grouped = () => ({
+		...options(),
+		groupByModel: true,
+	});
+
+	// 松散会话：a(gpt) b(claude) c(gpt) 交错；F 文件夹与置顶行都不参与聚合。
+	const MIXED = [
+		tab("p", { pinned: true, model: "claude" }),
+		tab("a", { model: "gpt" }),
+		folder("F"),
+		tab("m1", { folderId: "F", model: "gpt" }),
+		tab("b", { model: "claude" }),
+		tab("c", { model: "gpt" }),
+		tab("d", { model: "claude" }),
+	];
+
+	it("同模型的松散会话相邻，组内保持原序", () => {
+		const model = createRecentTabDragModel(MIXED, grouped());
+		// F（文件夹）占住自己的槽位；松散槽位按「gpt 组在前、claude 组在后」填充，
+		// 组内保持原有相对顺序（a 在 c 前、b 在 d 前）。
+		expect(model.unpinnedRows.map((row) => row.tab.id)).toEqual([
+			"a",
+			"F",
+			"c",
+			"b",
+			"d",
+		]);
+	});
+
+	it("文件夹及其成员、置顶行都不参与聚合", () => {
+		const model = createRecentTabDragModel(MIXED, grouped());
+		expect(model.pinnedRows.map((row) => row.tab.id)).toEqual(["p"]);
+		const folderRow = model.rows.find((row) => row.kind === "folder");
+		expect(folderRow?.kind === "folder" ? folderRow.members.map((m) => m.id) : []).toEqual(["m1"]);
+	});
+
+	it("关掉开关就回到持久化顺序", () => {
+		const model = createRecentTabDragModel(MIXED, options());
+		expect(model.unpinnedRows.map((row) => row.tab.id)).toEqual(["a", "F", "b", "c", "d"]);
+	});
+
+	it("模型未知或非会话行不参与聚合", () => {
+		const tabs = [
+			tab("x", { model: null }),
+			tab("y", { model: "gpt" }),
+			tab("z", { type: "project" }),
+			tab("w", { model: null }),
+		];
+		const model = createRecentTabDragModel(tabs, grouped());
+		expect(model.unpinnedRows.map((row) => row.tab.id)).toEqual(["x", "y", "z", "w"]);
+	});
+});

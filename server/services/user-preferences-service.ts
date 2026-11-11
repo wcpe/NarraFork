@@ -49,6 +49,8 @@ export async function enrichTabs(
 						id: narrators.id,
 						status: narrators.status,
 						substatus: narrators.substatus,
+						// 侧栏可以按模型分组，所以模型引用要随运行时补丁一起下发。
+						model: narrators.model,
 						// 系统内部叙述者（ModelTrace 舱）不留在最近标签里：按钮按 id 打开，
 						// 但侧栏不该因此多出一条。
 						hiddenFromLists: narrators.hiddenFromLists,
@@ -78,11 +80,13 @@ export async function enrichTabs(
 			if (row) {
 				tab.status = row.status;
 				tab.substatus = parseSubstatus(row.substatus);
+				tab.model = row.model ?? null;
 				if (draftNarratorIds.has(row.id)) tab.hasDraft = true;
 				else delete tab.hasDraft;
 			} else {
 				delete tab.substatus;
 				delete tab.hasDraft;
+				delete tab.model;
 			}
 		}
 

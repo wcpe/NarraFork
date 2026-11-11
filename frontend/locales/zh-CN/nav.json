@@ -188,5 +188,8 @@
 	"pinToSidebarFailed": "固定到侧栏失败",
 	"unpinFromSidebarFailed": "从侧栏取消固定失败",
 	"recentTabCoordinatorLabel": "协调者",
-	"teamTabWaiting": "{{count}} 项等你处理"
+	"teamTabWaiting": "{{count}} 项等你处理",
+	"teamTabPendingApprovals": "{{count}} 项待批",
+	"modelGroupingOn": "已按模型分组（点击关闭）",
+	"modelGroupingOff": "按模型分组"
 }
