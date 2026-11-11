@@ -107,6 +107,7 @@ function NarratorsPage() {
 		[paginatedData],
 	);
 	const archiveNarrator = useArchiveNarrator();
+	const forkNarrator = useForkNarrator();
 	const [opened, { open, close }] = useDisclosure(false);
 	const [importOpened, { open: openImport, close: closeImport }] = useDisclosure(false);
 	const [batchExportOpened, { open: openBatchExport, close: closeBatchExport }] =
@@ -118,7 +119,6 @@ function NarratorsPage() {
 	const [expandedAskInPassing, setExpandedAskInPassing] = useState<Set<string>>(() => new Set());
 	const [navigatingId, setNavigatingId] = useState<string | null>(null);
 	const [forkTarget, setForkTarget] = useState<NarratorListItem | null>(null);
-	const forkNarrator = useForkNarrator();
 	const qc = useQueryClient();
 	const requireSetup = useSetupWizardGuard();
 
@@ -377,6 +377,41 @@ function NarratorsPage() {
 					/>
 				</Suspense>
 			)}
+
+			<Modal
+				opened={!!forkTarget}
+				onClose={() => {
+					if (!forkNarrator.isPending) setForkTarget(null);
+				}}
+				title={t("fork")}
+				centered
+			>
+				<NarratorForkModal
+					narratorId={forkTarget?.id ?? null}
+					narratorTitle={forkTarget?.title ?? null}
+					loading={forkNarrator.isPending}
+					onClose={() => setForkTarget(null)}
+					onConfirm={(narratorId, title) => {
+						forkNarrator.mutate(
+							{ narratorId, title },
+							{
+								onSuccess: () => {
+									setForkTarget(null);
+									notifications.show({ color: "green", message: t("forkSuccess") });
+								},
+								onError: (error) => {
+									notifications.show({
+										color: "red",
+										message: t("forkFailed", {
+											message: error instanceof Error ? error.message : String(error),
+										}),
+									});
+								},
+							},
+						);
+					}}
+				/>
+			</Modal>
 
 			<Modal
 				opened={!!confirmArchiveId}

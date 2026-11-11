@@ -26,7 +26,6 @@ import { worktreeLock } from "../lib/async-mutex";
 import { AppError, GitAuthError, GitError, UnbornHeadError, ValidationError } from "../lib/errors";
 import type { GitIdentityEnv } from "../lib/git-identity";
 import { logger } from "../lib/logger";
-import { traced } from "../lib/main-thread-trace";
 import { envWithAmbientProxy } from "../lib/net/proxy-env";
 import { DEV_NULL } from "../lib/platform";
 import { safeSpawn } from "../lib/spawn";
@@ -67,14 +66,8 @@ import { coordinateGitStatusQuery, getLocalGitStatusQueryKey } from "./git-statu
 import { GIT_STATUS_TIMEOUT_MS, readGitStatusStream } from "./git-status-stream";
 import { shouldDegradeUntrackedFiles } from "./git-untracked-policy";
 import {
-	captureLifecycleContextPath,
-	confirmLifecyclePathCreated,
-	confirmLifecyclePathRemoved,
 	lifecycleCreationPath,
-	revalidateLifecycleTarget,
-	withProtectionReservation,
 } from "./worktree-lifecycle-guard";
-import { WORKTREES_DIR_NAME } from "./worktree-tree-snapshot";
 
 const gitRequestContext = new AsyncLocalStorage<{
 	signal?: AbortSignal;
