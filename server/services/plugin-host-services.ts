@@ -8,11 +8,13 @@ import {
 	eventsPollParamsSchema,
 	eventsPollResultSchema,
 	eventsSubscribeParamsSchema,
+	importTranscriptParamsSchema,
 	type JsonRpcRequest,
 	type JsonValue,
 	jsonValueSchema,
 	PLUGIN_TO_HOST_REQUEST_METHODS,
 	publicEventSchema,
+	toolInvokeParamsSchema,
 } from "@server/lib/plugins/protocol";
 import { z } from "zod";
 import {
@@ -791,6 +793,35 @@ export class PluginHostServices {
 					handler: (_params, context) =>
 						this.getOwnDiagnostics(this.runtimeInput(context), context),
 				},
+				// Restricted tool execution. `isPluginInvokableTool` re-checks the name
+				// (including the mcp__* pattern) inside the handler; the schema only proves
+				// it is a bounded string.
+				"tools.invoke": {
+					method: "tools.invoke",
+					paramsSchema: toolInvokeParamsSchema,
+					resultSchema: jsonValueSchema,
+					capability: "tools.invoke",
+					maxRequestBytes: 256 * 1024,
+					maxResponseBytes: 1024 * 1024,
+					sideEffect: "unknown",
+					handler: (params, context) =>
+						this.invokeTool(
+							this.runtimeInput(context),
+							params as z.infer<typeof toolInvokeParamsSchema>,
+							context,
+						),
+				},
+				"narrator.importTranscript": {
+					method: "narrator.importTranscript",
+					paramsSchema: importTranscriptParamsSchema,
+					resultSchema: jsonValueSchema,
+					capability: "narrator.import_transcript",
+					maxRequestBytes: 4 * 1024 * 1024,
+					maxResponseBytes: 64 * 1024,
+					sideEffect: "unknown",
+					handler: (params, context) =>
+						this.importTranscript(params as z.infer<typeof importTranscriptParamsSchema>, context),
+				},
 			},
 		};
 		const dispatcher = new PluginHostDispatcher(dispatcherOptions);
@@ -1248,6 +1279,48 @@ export class PluginHostServices {
 			this.subscriptions.delete(subscriptionId);
 			this.eventGateway?.unsubscribe(subscriptionId, "runtime-binding-revoked");
 		}
+	}
+
+	/**
+	 * Run one allowlisted tool against a live narrator.
+	 *
+	 * The tool name is validated twice on purpose: the RPC schema proves it is a string so
+	 * a typo surfaces as `tool_not_invokable` instead of a parse error, and
+	 * `invokePluginTool` re-checks the allowlist before touching the registry.
+	 */
+	private async invokeTool(
+		_input: PluginHostRuntimeBindingInput,
+		params: z.infer<typeof toolInvokeParamsSchema>,
+		_context: PluginHostCallContext,
+	): Promise<JsonValue> {
+		const { invokePluginTool } = await import("./plugin-tool-invoke");
+		const result = await invokePluginTool({
+			narratorId: params.narratorId,
+			tool: params.tool,
+			input: params.input,
+			toolUseId: params.toolUseId,
+		});
+		return result as unknown as JsonValue;
+	}
+
+	/** Write historical messages verbatim, keeping their real role split. */
+	private async importTranscript(
+		params: z.infer<typeof importTranscriptParamsSchema>,
+		_context: PluginHostCallContext,
+	): Promise<JsonValue> {
+		const { handleImportTranscript } = await import("./plugin-transcript-import");
+		const result = await handleImportTranscript({
+			narratorId: params.narratorId,
+			messages: params.messages.map((message) => ({
+				role: message.role,
+				text: message.text,
+				createdAt: message.createdAt,
+				toolCalls: message.toolCalls,
+			})),
+			source: params.source,
+			preserveTimestamps: params.preserveTimestamps,
+		});
+		return result as unknown as JsonValue;
 	}
 
 	private async getOwnDiagnostics(

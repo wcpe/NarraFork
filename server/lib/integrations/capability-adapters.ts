@@ -198,6 +198,11 @@ export const PLUGIN_CAPABILITY_ADAPTER = {
 	"process.spawn.allowlist": { descriptorId: "process.spawn", visibility: "integration" },
 	"schedule.register": { descriptorId: "schedule.register", visibility: "integration" },
 	"diagnostics.readOwnLogs": { descriptorId: "diagnostics.read", visibility: "integration" },
+	"tools.invoke": { descriptorId: "tools.invoke", visibility: "integration" },
+	"narrator.import_transcript": {
+		descriptorId: "narrator.import_transcript",
+		visibility: "integration",
+	},
 } as const satisfies Record<string, CapabilityAdapterEntry>;
 
 function adapt(

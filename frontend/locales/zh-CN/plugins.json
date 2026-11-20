@@ -209,7 +209,9 @@
 				"statusGranted": "已授权",
 				"statusManifest": "Manifest 声明",
 				"highRisk": {
-					"highRiskNetworkEgressAllowlist": "此能力允许插件发起出站网络请求，包括 LAN 地址、回环地址及链路本地地址（link-local）。若允许列表包含宽泛的 CIDR 范围（如 0.0.0.0/0、192.168.0.0/16），可能使插件访问内网服务或云元数据接口（如 169.254.169.254），进而通过代理泄露内部凭据或数据。批准前请仔细核查允许列表。"
+					"highRiskNetworkEgressAllowlist": "此能力允许插件发起出站网络请求，包括 LAN 地址、回环地址及链路本地地址（link-local）。若允许列表包含宽泛的 CIDR 范围（如 0.0.0.0/0、192.168.0.0/16），可能使插件访问内网服务或云元数据接口（如 169.254.169.254），进而通过代理泄露内部凭据或数据。批准前请仔细核查允许列表。",
+					"highRiskToolsInvoke": "此能力允许插件以某个会话为锚点调用 NarraFork 的工具，范围包括全部内置工具（含 Bash、Terminal、Agent、Eval）以及你在 NarraFork 里配置的所有 MCP 工具（mcp__*）。调用仍受该会话的权限模式约束，但这是插件能持有的最宽权限：持有它的插件可以借你的会话执行命令、派生子代理、操作浏览器，或支配你配置的 MCP 服务。只给确实需要的插件授权。",
+					"highRiskNarratorImportTranscript": "此能力允许插件直接写入会话的历史消息，绕过 agent 循环。写入的内容会以真实角色（user/assistant/system）和工具调用记录的形式出现在会话里，看起来与你自己的对话历史一样。持有它的插件可以伪造不存在的历史记录。"
 				}
 			},
 			"diagnostics": {

@@ -10,6 +10,12 @@ import { useConfirmDialog } from "../common/confirm-dialog-context";
 // manifest declares a capability that is not yet granted.
 const HIGH_RISK_CAPABILITIES: Record<string, string> = {
 	"network.egress.allowlist": "highRiskNetworkEgressAllowlist",
+	// Lets the plugin name any NarraFork tool (including Bash/Terminal/Agent) and any
+	// configured MCP tool, anchored to a narrator. The narrator's permission mode still
+	// applies, but this is the broadest capability a plugin can hold.
+	"tools.invoke": "highRiskToolsInvoke",
+	// Writes message rows directly, bypassing the agent loop.
+	"narrator.import_transcript": "highRiskNarratorImportTranscript",
 };
 
 export function HighRiskWarning({ capability }: { capability: string }) {

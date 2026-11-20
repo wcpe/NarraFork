@@ -338,6 +338,17 @@ export const CANONICAL_CAPABILITY_DESCRIPTORS = {
 	"process.spawn": capability("process.spawn", "process", "execute", "critical", false, true),
 	"schedule.register": capability("schedule.register", "schedule", "manage", "high", true),
 	"diagnostics.read": capability("diagnostics.read", "diagnostics", "read", "medium", false),
+	// Narrow external-executor capabilities. Neither grants a specific tool or bypasses
+	// the narrator's permission handler; `tools.invoke` only permits *asking* for one of
+	// PLUGIN_INVOKABLE_TOOLS, and transcript import writes history without starting a run.
+	"tools.invoke": capability("tools.invoke", "integration", "execute", "high", false, true),
+	"narrator.import_transcript": capability(
+		"narrator.import_transcript",
+		"narrator",
+		"write",
+		"medium",
+		true,
+	),
 } as const;
 
 export type CanonicalCapabilityId = keyof typeof CANONICAL_CAPABILITY_DESCRIPTORS;

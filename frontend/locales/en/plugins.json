@@ -209,7 +209,9 @@
 				"statusGranted": "Granted",
 				"statusManifest": "Manifest requested",
 				"highRisk": {
-					"highRiskNetworkEgressAllowlist": "This capability lets the plugin make outbound network requests, including to LAN addresses, loopback, and link-local ranges. An allowlist that includes broad CIDR ranges (e.g. 0.0.0.0/0, 192.168.0.0/16) may enable access to internal services or cloud metadata endpoints (e.g. 169.254.169.254). Review the allowlist carefully before approving."
+					"highRiskNetworkEgressAllowlist": "This capability lets the plugin make outbound network requests, including to LAN addresses, loopback, and link-local ranges. An allowlist that includes broad CIDR ranges (e.g. 0.0.0.0/0, 192.168.0.0/16) may enable access to internal services or cloud metadata endpoints (e.g. 169.254.169.254). Review the allowlist carefully before approving.",
+					"highRiskToolsInvoke": "This capability lets the plugin invoke NarraFork tools anchored to a narrator, covering every built-in tool (including Bash, Terminal, Agent and Eval) plus every MCP tool you have configured (mcp__*). Calls still obey that narrator's permission mode, but this is the broadest capability a plugin can hold: a plugin with it can run commands through your session, spawn subagents, drive a browser, or exercise the MCP servers you configured. Grant it only to plugins that genuinely need it.",
+					"highRiskNarratorImportTranscript": "This capability lets the plugin write a session's message history directly, bypassing the agent loop. Imported rows appear with their real roles (user/assistant/system) and tool-call records, indistinguishable from your own conversation history. A plugin holding it can fabricate history that never happened."
 				}
 			},
 			"diagnostics": {

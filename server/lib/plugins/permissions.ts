@@ -229,6 +229,16 @@ export const CAPABILITY_TAXONOMY = {
 	process: ["process.spawn.allowlist"],
 	schedule: ["schedule.register"],
 	diagnostics: ["diagnostics.readOwnLogs"],
+	/**
+	 * Narrow, explicitly enumerated authority for external executor integrations.
+	 *
+	 * `tools.invoke` never grants a specific tool; it grants the ability to *ask*, and the
+	 * host still checks the name against PLUGIN_INVOKABLE_TOOLS and runs the narrator's
+	 * ordinary permission handler. `narrator.import_transcript` writes history rows only
+	 * and never starts an agent loop.
+	 */
+	tools: ["tools.invoke"],
+	narrator: ["narrator.import_transcript"],
 } as const;
 
 /** Explicit allowlist; wildcard/admin/internal capabilities are intentionally absent. */
@@ -249,6 +259,8 @@ export const CAPABILITIES = [
 	...CAPABILITY_TAXONOMY.process,
 	...CAPABILITY_TAXONOMY.schedule,
 	...CAPABILITY_TAXONOMY.diagnostics,
+	...CAPABILITY_TAXONOMY.tools,
+	...CAPABILITY_TAXONOMY.narrator,
 ] as const;
 /**
  * Capability names are open strings, not a closed enum.

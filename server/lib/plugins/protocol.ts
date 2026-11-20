@@ -115,9 +115,152 @@ export const PLUGIN_TO_HOST_REQUEST_METHODS = [
 	"secrets.delete",
 	"secrets.list",
 	"diagnostics.getOwn",
+	// Restricted tool execution. Unlike a generic `tools.execute`, callers may only name a
+	// tool that appears in PLUGIN_INVOKABLE_TOOLS, must bind a live narrator, and the run
+	// still goes through the ordinary permission handler — a plugin gains no authority the
+	// narrator's own session would not have. Input is not widened: the tool's own zod
+	// schema runs exactly as it does on the normal path.
+	"tools.invoke",
+	// Transcript import: write historical messages (user/assistant/tool) into a narrator
+	// beyond what `narrafork.narrator.send_message` can express. Kept separate from the
+	// public command surface because it bypasses the agent loop entirely.
+	"narrator.importTranscript",
 ] as const;
 export type PluginToHostRequestMethod = (typeof PLUGIN_TO_HOST_REQUEST_METHODS)[number];
 export const pluginToHostRequestMethodSchema = z.enum(PLUGIN_TO_HOST_REQUEST_METHODS);
+
+/**
+ * Tools a plugin may name through `tools.invoke`.
+ *
+ * This is the full NarraFork tool surface plus a pattern for MCP tools. It is broad by
+ * explicit decision: an external executor integration (the gw6 plugin) is expected to
+ * drive a narrator the way a model would, and a curated subset meant re-listing names
+ * every time a tool was added.
+ *
+ * The allowlist is therefore NOT the security boundary. What actually constrains a call:
+ *
+ *  - the narrator is resolved by id and supplies cwd / model, so a plugin cannot invent
+ *    an execution context;
+ *  - `handlePermission` runs with that narrator's `permissionMode`, so a `default` or
+ *    `readOnly` session still asks or refuses;
+ *  - the tool's own zod schema validates input exactly as on the model path;
+ *  - `Bash` and `Terminal` remain switchable per narrator ("disabledTools"), and the
+ *    local `direct` handlers keep their own shell switch and dangerous-command screen.
+ *
+ * `mcp__*` matches the registered form `mcp__<server>__<tool>` produced by the MCP tool
+ * bridge, so any MCP server the operator configured becomes reachable. That is the point
+ * and also the risk: those servers are operator-owned and may front production systems.
+ */
+export const PLUGIN_INVOKABLE_TOOLS = [
+	// File and search
+	"Read",
+	"Write",
+	"Edit",
+	"Glob",
+	"Grep",
+	"ToolSearch",
+	// Structured source access
+	"StructView",
+	"StructSed",
+	// Execution
+	"Bash",
+	"Terminal",
+	"Eval",
+	"Watch",
+	// Web
+	"WebFetch",
+	"WebSearch",
+	"Browser",
+	// Narration and delegation
+	"Agent",
+	"Send",
+	"Stop",
+	"Await",
+	"Team",
+	"TeamStatus",
+	"PeerPeek",
+	"ContextAsk",
+	"ForkNarrator",
+	// Interaction
+	"AskUserQuestion",
+	"Question",
+	"Ask",
+	"Notification",
+	"ShareFile",
+	"TransferFile",
+	// Planning and review
+	"EnterPlanMode",
+	"ExitPlanMode",
+	"ExitPlanConfirm",
+	"ExitPlanConfirmAndCompact",
+	"ExitPlanRevise",
+	"PlanReview",
+	"TaskReflectConfirm",
+	"TaskReflectRevise",
+	// Knowledge
+	"KnowledgeSearch",
+	"KnowledgeRead",
+	"KnowledgeLibrary",
+	"KnowledgeCreate",
+	"KnowledgeEdit",
+	"KnowledgeAdmin",
+	"KnowledgeReview",
+	"LearningGuide",
+	// Outline
+	"OutlineRead",
+	"OutlineSearch",
+	// Pipelines, plugins, admin
+	"StartPipeline",
+	"ExtractPipeline",
+	"PackList",
+	"PackActivate",
+	"PackDeactivate",
+	"Skill",
+	"ImageGen",
+	"GenUI",
+	"Recall",
+	"McpAdmin",
+	"PluginInstall",
+	"HookAdmin",
+	"NarraForkAdmin",
+	"ScheduledTask",
+	"ScheduledTaskAdmin",
+	"RequestPermissionRule",
+	// Workspace, worktrees, devices
+	"SwitchDevice",
+	"SwitchWorkingDirectory",
+	"Worktree",
+	"ListWorktrees",
+	"CreateWorktree",
+	"AttachWorktree",
+	"GetWorktreeOperation",
+	// MCP tools registered as mcp__<server>__<tool>
+	"mcp__*",
+] as const;
+export type PluginInvokableTool = (typeof PLUGIN_INVOKABLE_TOOLS)[number];
+
+/**
+ * The `mcp__*` entry is a prefix pattern, not a literal name, so the schema cannot be a
+ * plain enum. Validation happens in `isPluginInvokableTool` instead.
+ */
+export const PLUGIN_INVOKABLE_MCP_PREFIX = "mcp__";
+
+export function isPluginInvokableTool(name: string): boolean {
+	const tool = String(name || "");
+	if (!tool) return false;
+	if (tool.startsWith(PLUGIN_INVOKABLE_MCP_PREFIX)) {
+		// `mcp__<server>__<tool>`: both segments present and starting with an
+		// alphanumeric, so separator-only filler like `mcp__a___` is refused.
+		return /^mcp__[A-Za-z0-9][A-Za-z0-9_-]*__[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(tool);
+	}
+	return (PLUGIN_INVOKABLE_TOOLS as readonly string[]).includes(tool);
+}
+
+/** Loose schema: the authoritative check is `isPluginInvokableTool`. */
+export const pluginInvokableToolSchema = z.string().trim().min(1).max(200);
+
+export const PLUGIN_TOOL_INVOKE_METHOD = "tools.invoke" as const;
+export const PLUGIN_TRANSCRIPT_IMPORT_METHOD = "narrator.importTranscript" as const;
 
 export const RPC_CANCEL_REQUEST_METHOD = "$/cancelRequest" as const;
 export const RPC_CREDIT_METHOD = "$/credit" as const;
@@ -475,6 +618,9 @@ export const PLUGIN_TO_HOST_METHOD_REQUIRED_FEATURES = {
 	"secrets.delete": ["host_api.requests"],
 	"secrets.list": ["host_api.requests"],
 	"diagnostics.getOwn": ["host_api.requests"],
+	// Both additions ride the ordinary request channel; neither needs a new feature flag.
+	"tools.invoke": ["host_api.requests"],
+	"narrator.importTranscript": ["host_api.requests"],
 } as const satisfies Record<PluginToHostRequestMethod, readonly PluginToHostFeature[]>;
 
 export function isPluginToHostRequestMethod(method: string): method is PluginToHostRequestMethod {
@@ -1473,6 +1619,65 @@ export const publicEventFilterSchema = publicEventFilterNodeSchema.superRefine((
 });
 
 /** Canonical v1 subscribe contract: live source, poll delivery, no snapshot callback payload. */
+/**
+ * `tools.invoke` parameters.
+ *
+ * `narratorId` is the authority anchor: the host loads that narrator's AgentConfig, so the
+ * call runs with the narrator's model, cwd, permission mode and hooks. A plugin cannot
+ * invent a context that escapes those. `toolUseId` is optional and only used to correlate
+ * progress events; the host synthesizes one when absent.
+ */
+export const toolInvokeParamsSchema = z
+	.object({
+		narratorId: z.string().trim().min(1).max(128),
+		tool: pluginInvokableToolSchema,
+		input: z.record(z.string(), z.unknown()).optional(),
+		toolUseId: z.string().trim().min(1).max(128).optional(),
+	})
+	.strict();
+
+/**
+ * `narrator.importTranscript` parameters.
+ *
+ * Writes historical messages verbatim, bypassing the agent loop. Roles here are the real
+ * stored roles, so a migrated conversation keeps its shape instead of collapsing into a
+ * single user turn. Tool calls ride along in `toolCalls` and are persisted to the tool-call
+ * table so the UI renders them normally.
+ */
+export const transcriptMessageSchema = z
+	.object({
+		role: z.enum(["user", "assistant", "system"]),
+		text: z.string().max(400_000),
+		createdAt: z.number().int().nonnegative().optional(),
+		toolCalls: z
+			.array(
+				z
+					.object({
+						name: z.string().trim().min(1).max(200),
+						input: z.record(z.string(), z.unknown()).optional(),
+						output: z.string().max(100_000).optional(),
+						ok: z.boolean().optional(),
+					})
+					.strict(),
+			)
+			.max(500)
+			.optional(),
+	})
+	.strict();
+
+export const importTranscriptParamsSchema = z
+	.object({
+		narratorId: z.string().trim().min(1).max(128),
+		messages: z.array(transcriptMessageSchema).min(1).max(5_000),
+		source: z.string().trim().min(1).max(64).optional(),
+		/** When true, stamps `createdAt` from the transcript instead of import time. */
+		preserveTimestamps: z.boolean().optional(),
+	})
+	.strict();
+
+export type ToolInvokeParams = z.infer<typeof toolInvokeParamsSchema>;
+export type ImportTranscriptParams = z.infer<typeof importTranscriptParamsSchema>;
+
 export const eventsSubscribeParamsSchema = z
 	.object({
 		topics: z
