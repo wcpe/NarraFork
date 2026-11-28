@@ -114,6 +114,7 @@ function useSlashMenuItems({
 						prompt: c.prompt,
 						description: c.description,
 						source: c.source,
+						sourcePluginId: c.sourcePluginId,
 						type: "command" as const,
 						runBashFirst: c.runBashFirst,
 						bashCommand: c.bashCommand,

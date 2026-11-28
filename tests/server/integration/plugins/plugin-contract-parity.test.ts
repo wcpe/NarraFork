@@ -29,6 +29,9 @@ const expectedSharedMethods = [
 	"secrets.delete",
 	"secrets.list",
 	"diagnostics.getOwn",
+	// 0.9.15 新增：受限的工具执行与历史消息导入，两者都走普通请求通道。
+	"tools.invoke",
+	"narrator.importTranscript",
 ] as const;
 
 const expectedSharedBusinessErrors = [
@@ -61,6 +64,8 @@ const methodCapabilityExamples = {
 	"secrets.delete": ["secret.use_self"],
 	"secrets.list": ["secret.use_self"],
 	"diagnostics.getOwn": ["diagnostics.readOwnLogs"],
+	"tools.invoke": ["tools.invoke"],
+	"narrator.importTranscript": ["narrator.import_transcript"],
 } as const satisfies Record<(typeof expectedSharedMethods)[number], readonly string[]>;
 
 function sameSet(left: readonly string[], right: readonly string[]): boolean {

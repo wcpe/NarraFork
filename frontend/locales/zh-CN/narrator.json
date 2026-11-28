@@ -1747,6 +1747,7 @@
 	"timeoutNotRunning": "进程未在运行",
 	"commandSourceUser": "用户",
 	"commandSourceProject": "项目",
+	"commandSourcePlugin": "由 {{name}} 提供",
 	"commandSourceGlobalSkill": "全局技能",
 	"commandSourceProjectSkill": "项目技能",
 	"commandSourceWorkspaceSkill": "工作目录技能",

@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Context, Hono } from "hono";
 import { AppError, NotFoundError, ValidationError } from "../lib/errors";
 import { requireProjectAccess } from "../lib/project-access";
@@ -7,6 +9,8 @@ import {
 	updateProjectSkillSchema,
 } from "../lib/validators";
 import { requireAdmin, requireAuth } from "../middleware/auth";
+import { listAttachedPlugins } from "../services/plugin-foreign-registry";
+import { foreignSkillRoots } from "../services/plugin-foreign-runtime";
 import { skillService } from "../services/skill-service";
 
 export const skillRoutes = new Hono();
@@ -132,17 +136,90 @@ skillRoutes.get("/global", async (c) => {
 	const skills = await Promise.all(
 		loaded.map((skill) => skillService.describeSkillManagement(null, skill)),
 	);
-	return c.json(
-		skills.map((s) => ({
-			name: s.name,
-			description: s.description,
-			location: s.location,
-			files: s.files,
-			disabled: s.disabled ?? false,
-			canUpdateFromUrl: s.canUpdateFromUrl ?? false,
-		})),
-	);
+	// 外置插件（[CC] / Codex / Devin）接入后，其 skills 目录里的技能一并列出，
+	// 并标注来源，界面上显示"由 xxx 插件提供"。
+	const pluginSkills = await readAttachedPluginSkills();
+	const merged = new Map<string, { row: Record<string, unknown> }>();
+	for (const s of skills) {
+		merged.set(s.name, {
+			row: {
+				name: s.name,
+				description: s.description,
+				location: s.location,
+				files: s.files,
+				disabled: s.disabled ?? false,
+				canUpdateFromUrl: s.canUpdateFromUrl ?? false,
+			},
+		});
+	}
+	// 本地技能优先：插件技能不覆盖同名的手工技能。
+	for (const item of pluginSkills) {
+		if (merged.has(item.name)) continue;
+		merged.set(item.name, {
+			row: {
+				name: item.name,
+				description: item.description,
+				location: item.location,
+				files: [],
+				disabled: false,
+				canUpdateFromUrl: false,
+				sourcePluginId: item.pluginId,
+			},
+		});
+	}
+	return c.json(Array.from(merged.values(), (entry) => entry.row));
 });
+
+/**
+ * 读 SKILL.md 的 frontmatter（只取 name / description）。
+ *
+ * 完整解析仍归 `skillService`；这里只要列表展示需要的两个字段，
+ * 因此不做正文解析，也不缓存。
+ */
+function readSkillFrontmatter(path: string): { name?: string; description?: string } {
+	try {
+		const text = readFileSync(path, "utf8");
+		if (!text.startsWith("---")) return {};
+		const end = text.indexOf("\n---", 3);
+		if (end < 0) return {};
+		const out: { name?: string; description?: string } = {};
+		for (const line of text.slice(3, end).split(/\r?\n/)) {
+			const match = /^(name|description)\s*:\s*(.+)$/.exec(line.trim());
+			if (match) out[match[1] as "name" | "description"] = match[2].trim().replace(/^["']|["']$/g, "");
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * 读已接入插件声明的技能目录。
+ *
+ * 只做"列出"，技能正文仍由既有 `skillService` 在被选用时读取，
+ * 因此插件技能与本地技能走同一条解析路径。
+ */
+async function readAttachedPluginSkills(): Promise<
+	Array<{ name: string; description: string; location: string; pluginId: string }>
+> {
+	const attached = await listAttachedPlugins();
+	const out: Array<{ name: string; description: string; location: string; pluginId: string }> = [];
+	for (const plugin of attached) {
+		const roots = await foreignSkillRoots([plugin]);
+		for (const root of roots) {
+			const entry = join(root.dir, "SKILL.md");
+			if (!existsSync(entry)) continue;
+			const meta = readSkillFrontmatter(entry);
+			out.push({
+				name: meta.name ?? root.name,
+				description: meta.description ?? "",
+				location: entry,
+				pluginId: root.pluginId,
+			});
+		}
+	}
+	return out;
+}
 
 /**
  * GET /api/skills/global/:name

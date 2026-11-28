@@ -441,6 +441,12 @@ export interface McpServerConfig {
 	defaultBehavior?: "readOnly" | "readWrite" | "ask" | "deny";
 	/** Per-tool permission behavior overrides. Takes priority over defaultBehavior. */
 	toolPermissions?: McpToolPermission[];
+	/**
+	 * 由外置插件（[CC] / Codex / Devin）声明时记下来源插件 id。
+	 * 这类条目由插件接入/断开流程写入与移除，界面上标注"由 xxx 插件提供"，
+	 * 用户手动配置的 server 没有这个字段。
+	 */
+	sourcePluginId?: string;
 }
 
 export interface TlsConfig {

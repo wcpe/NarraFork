@@ -50,6 +50,8 @@ export interface McpServerConfigProjection {
 	enabled: boolean;
 	defaultBehavior?: "readOnly" | "readWrite" | "ask" | "deny";
 	toolPermissions?: Array<{ toolName: string; behavior: string; enabled?: boolean }>;
+	/** 外置插件提供时标出来源插件 id（界面据此显示"由 xxx 插件提供"）。 */
+	sourcePluginId?: string;
 }
 
 export interface McpServerStatus extends McpServerConfigProjection {
@@ -84,6 +86,7 @@ export function projectMcpServerConfig(config: McpServerConfig): McpServerConfig
 		enabled: resolveMcpLoadingMode(config) !== "disabled",
 		...(config.defaultBehavior !== undefined && { defaultBehavior: config.defaultBehavior }),
 		...(config.toolPermissions !== undefined && { toolPermissions: config.toolPermissions }),
+		...(config.sourcePluginId !== undefined && { sourcePluginId: config.sourcePluginId }),
 	};
 }
 

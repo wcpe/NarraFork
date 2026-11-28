@@ -24,6 +24,8 @@ export interface CommandItem {
 	prompt: string;
 	description?: string;
 	source: string;
+	/** 插件来源时的插件 id，用于显示"由 xxx 插件提供"。 */
+	sourcePluginId?: string;
 	type: "command" | "skill" | "tool";
 	runBashFirst?: boolean;
 	bashCommand?: string;
@@ -60,12 +62,16 @@ function getBarColor(item: CommandItem): string {
 		return "var(--mantine-color-yellow-6)";
 	}
 	// command
+	if (item.source === "plugin") return "var(--mantine-color-grape-6)";
 	return item.source === "project"
 		? "var(--mantine-color-indigo-6)"
 		: "var(--mantine-color-indigo-4)";
 }
 
-function getSourceBadge(item: CommandItem, t: (key: string) => string) {
+function getSourceBadge(
+	item: CommandItem,
+	t: (key: string, options?: Record<string, unknown>) => string,
+) {
 	if (item.type === "skill") {
 		const color =
 			item.source === "workspace" ? "cyan" : item.source === "project" ? "teal" : "violet";
@@ -82,8 +88,19 @@ function getSourceBadge(item: CommandItem, t: (key: string) => string) {
 		);
 	}
 	return (
-		<Badge size="xs" variant="light" color={item.source === "project" ? "teal" : "gray"}>
-			{item.source === "project" ? t("commandSourceProject") : t("commandSourceUser")}
+		<Badge
+			size="xs"
+			variant="light"
+			color={item.source === "plugin" ? "grape" : item.source === "project" ? "teal" : "gray"}
+			title={item.sourcePluginId}
+		>
+			{item.source === "plugin"
+				? t("commandSourcePlugin", {
+						name: (item.sourcePluginId ?? "").replace(/^compat\./, ""),
+					})
+				: item.source === "project"
+					? t("commandSourceProject")
+					: t("commandSourceUser")}
 		</Badge>
 	);
 }

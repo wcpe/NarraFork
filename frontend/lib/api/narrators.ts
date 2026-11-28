@@ -704,6 +704,8 @@ export type NarratorSlashMenuResponse = {
 		prompt: string;
 		description?: string;
 		source: string;
+		/** 插件来源时的插件 id（[CC] / Codex / Devin 的 commands/*.md）。 */
+		sourcePluginId?: string;
 		runBashFirst?: boolean;
 		bashCommand?: string;
 		params?: Array<{

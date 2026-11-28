@@ -53,7 +53,10 @@ export interface ResolvedCommand {
 	name: string;
 	prompt: string;
 	description?: string;
-	source: "user" | "project";
+	/** `plugin` 表示由外置插件（[CC] / Codex / Devin）的 commands/*.md 提供。 */
+	source: "user" | "project" | "plugin";
+	/** 插件来源时的插件 id，界面据此显示"由 xxx 插件提供"。 */
+	sourcePluginId?: string;
 	runBashFirst?: boolean;
 	bashCommand?: string;
 	params?: CommandParam[];
@@ -243,12 +246,42 @@ export async function getAvailableCommands(
 	narratorId: string,
 	userId: string,
 ): Promise<ResolvedCommand[]> {
-	const [userCmds, projectCmds] = await Promise.all([
+	const [userCmds, projectCmds, pluginCmds] = await Promise.all([
 		getUserCommands(userId),
 		getProjectCommandsForNarrator(narratorId),
+		getPluginCommands(),
 	]);
 
-	return mergeCommands(userCmds, projectCmds);
+	// 优先级：项目 > 用户 > 插件。插件命令不能覆盖用户显式配置的同名命令。
+	return mergeCommands(userCmds, projectCmds, pluginCmds);
+}
+
+/**
+ * 已接入外置插件提供的斜杠命令。
+ *
+ * 读取失败不影响菜单（插件目录可能已被移动）：静默返回空，避免一条坏插件
+ * 让整个斜杠菜单不可用。
+ */
+async function getPluginCommands(): Promise<ResolvedCommand[]> {
+	try {
+		const { listAttachedPlugins } = await import("./plugin-foreign-registry");
+		const { foreignPromptCommands } = await import("./plugin-foreign-runtime");
+		const attached = await listAttachedPlugins();
+		if (attached.length === 0) return [];
+		const prompts = await foreignPromptCommands(attached);
+		return prompts.map((item) => ({
+			name: item.name,
+			prompt: item.prompt,
+			description: item.description,
+			source: "plugin" as const,
+			sourcePluginId: item.pluginId,
+		}));
+	} catch (error) {
+		logger.warn("Failed to read plugin slash commands; menu omits them", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return [];
+	}
 }
 
 /**
@@ -274,10 +307,23 @@ export async function getAvailableCommandsForProject(
 	return mergeCommands(userCmds, projectCmds);
 }
 
-/** Merge user + project commands. Project-level wins on name collision. */
-function mergeCommands(userCmds: Command[], projectCmds: Command[]): ResolvedCommand[] {
+/**
+ * Merge command sources. 优先级：项目 > 用户 > 插件。
+ *
+ * 插件命令排在最后，因此用户/项目写了同名命令时以用户的为准——插件不该
+ * 静默改变一个人已经配置好的行为。
+ */
+function mergeCommands(
+	userCmds: Command[],
+	projectCmds: Command[],
+	pluginCmds: ResolvedCommand[] = [],
+): ResolvedCommand[] {
 	const map = new Map<string, ResolvedCommand>();
 
+	// 插件先写入，随后被用户、项目逐层覆盖。
+	for (const c of pluginCmds) {
+		map.set(c.name.toLowerCase(), c);
+	}
 	for (const c of userCmds) {
 		map.set(c.name.toLowerCase(), { ...c, source: "user" });
 	}
@@ -546,10 +592,13 @@ export async function getDraftSlashMenuItems(
 	userId: string,
 	cwd: string | null,
 ): Promise<SlashMenuItems> {
-	const [customCommands, layeredTraits] = await Promise.all([
+	const [sessionCommands, pluginCmds, layeredTraits] = await Promise.all([
 		getAvailableCommandsForSession(userId),
+		getPluginCommands(),
 		resolveEffectiveTraits({ narratorTraits: [], projectId: null, actingUserId: userId }),
 	]);
+	// 草稿输入框与真实会话用同一套优先级：用户命令覆盖插件命令。
+	const customCommands = mergeCommands(sessionCommands, [], pluginCmds);
 	return buildSlashMenu(
 		customCommands,
 		{ projectGitPath: null, cwd: cwd || homedir() },

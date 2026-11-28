@@ -4129,12 +4129,23 @@ export const hooks = sqliteTable(
 		timeout: integer("timeout").notNull().default(30),
 		enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/**
+		 * 这条 hook 的来源插件 id（null = 用户在界面上手工配置）。
+		 * 外置插件带来的 hook 由宿主同步写入，界面上据此标注"由 xxx 插件提供"。
+		 */
+		sourcePluginId: text("source_plugin_id"),
+		/**
+		 * 插件被禁用或卸载时，插件提供的 hook 不直接删除（用户可能改过），
+		 * 只由插件同步逻辑负责增删；此列标记最后一次同步的插件版本。
+		 */
+		sourcePluginVersion: text("source_plugin_version"),
 		createdAt: text("created_at").notNull(),
 		updatedAt: text("updated_at").notNull(),
 	},
 	(table) => [
 		index("idx_hooks_project").on(table.projectId),
 		index("idx_hooks_event").on(table.event, table.enabled),
+		index("idx_hooks_source_plugin").on(table.sourcePluginId),
 	],
 );
 

@@ -386,9 +386,101 @@ const eventContributionSchema = contributionBaseSchema
 	})
 	.strict();
 
+/**
+ * 一个 skill 目录（相对插件包根）。
+ *
+ * 外置生态（Claude Code / Codex / Devin）的 skill 都是"目录 + SKILL.md"，
+ * 与本机 `skill-service` 的解析规则一致，因此这里只声明目录，解析仍复用该服务。
+ */
+const skillContributionSchema = contributionBaseSchema
+	.extend({
+		/** 相对插件包根的目录；省略时用 `skills`。 */
+		path: textSchema(512).optional(),
+		/** skill 入口文件名；省略时用 `SKILL.md`。 */
+		entryFile: textSchema(128).optional(),
+	})
+	.strict();
+
+/**
+ * 插件声明的 hook。
+ *
+ * 事件名与宿主既有 hook 完全一致（`PreToolUse` / `PostToolUse` / `Stop`），
+ * `matcher` 按正则匹配工具名（见 `hook-service.matchesMatcher`）。
+ * 宿主同步为真实的 hook 行，并写入 `source_plugin_id`，从而在执行时注入 PLUGIN_ROOT。
+ */
+const hookContributionSchema = contributionBaseSchema
+	.extend({
+		event: z.enum(["PreToolUse", "PostToolUse", "Stop"]),
+		/** 正则，空串表示匹配全部工具。 */
+		matcher: textSchema(200).default(""),
+		/** shell 命令；可用 `${PLUGIN_ROOT}` 定位插件内脚本。 */
+		command: textSchema(8_192),
+		timeoutSeconds: z.number().int().min(1).max(600).default(30),
+	})
+	.strict();
+
+/**
+ * 插件自带的 MCP server。
+ *
+ * 与设置里手写的 `mcpServers` 同构，宿主在启用插件时合并进 MCP 管理器，
+ * 禁用时摘除；凭据一律走插件的 secret 通道，不写进清单。
+ */
+const mcpServerContributionSchema = contributionBaseSchema
+	.extend({
+		transport: z.enum(["stdio", "sse", "http", "streamable-http"]),
+		/** stdio：可执行命令（相对路径按插件包根解析）。 */
+		command: textSchema(2_048).optional(),
+		args: z.array(textSchema(2_048)).max(64).default([]),
+		/** sse / http：服务地址。 */
+		url: textSchema(2_048).optional(),
+		/** 非机密的固定环境变量；机密请用 secrets 声明。 */
+		env: z
+			.record(z.string().max(128), textSchema(4_096))
+			.refine((value) => Object.keys(value).length <= 64, "too many env entries")
+			.optional(),
+	})
+	.strict()
+	.superRefine((value, ctx) => {
+		const needsCommand = value.transport === "stdio";
+		if (needsCommand && !value.command)
+			ctx.addIssue({ code: "custom", path: ["command"], message: "stdio MCP server needs a command" });
+		if (!needsCommand && !value.url)
+			ctx.addIssue({ code: "custom", path: ["url"], message: `${value.transport} MCP server needs a url` });
+	});
+
+/**
+ * 提示词模板（外置生态里的 slash command）。
+ *
+ * 与 `commands` 的区别：`commands` 是可调用的 RPC handler，这里是纯 markdown 文本，
+ * 展开成一段用户提示词，不执行任何插件代码。
+ */
+const promptContributionSchema = contributionBaseSchema
+	.extend({
+		/** 相对插件包根的 markdown 文件。 */
+		path: textSchema(512),
+		title: textSchema(200).optional(),
+		description: textSchema(2_000).optional(),
+		/** 参数提示，例如 `<path>`；仅用于界面展示。 */
+		argumentHint: textSchema(200).optional(),
+	})
+	.strict();
+
+/**
+ * 自定义 subagent 定义（外置生态里的 `agents/*.md`）。
+ *
+ * 映射到既有的 `subagent:<custom>` 命名空间，不新增 agent 运行时。
+ */
+const agentContributionSchema = contributionBaseSchema
+	.extend({
+		/** 相对插件包根的 markdown 文件（带 name/description frontmatter）。 */
+		path: textSchema(512),
+		title: textSchema(200).optional(),
+		description: textSchema(2_000).optional(),
+	})
+	.strict();
+
 /** Host surfaces a plugin view may be mounted on. */
-export const VIEW_SURFACES = [
-	"workspace",
+export const VIEW_SURFACES = [	"workspace",
 	"director",
 	"focus",
 	"settings",
@@ -966,6 +1058,12 @@ const contributesSchema = z
 		events: z.array(eventContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
 		views: z.array(viewContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
 		themes: z.array(themeContributionSchema).max(50).default([]),
+		// 外置插件生态（Claude Code / Codex / Devin）的四类贡献。
+		skills: z.array(skillContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
+		hooks: z.array(hookContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
+		mcpServers: z.array(mcpServerContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
+		prompts: z.array(promptContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
+		agents: z.array(agentContributionSchema).max(MAX_CONTRIBUTIONS).default([]),
 		configuration: configurationSchema.optional(),
 	})
 	.strict();
@@ -978,6 +1076,11 @@ const emptyContributes = () => ({
 	events: [],
 	views: [],
 	themes: [],
+	skills: [],
+	hooks: [],
+	mcpServers: [],
+	prompts: [],
+	agents: [],
 });
 
 /**
@@ -1093,14 +1196,47 @@ function getContributionMap(manifest: {
 		commands: Array<{ id: string }>;
 		events: Array<{ id: string; topic: string }>;
 		views: Array<{ id: string }>;
+		skills: Array<{ id: string }>;
+		hooks: Array<{ id: string }>;
+		mcpServers: Array<{ id: string }>;
+		prompts: Array<{ id: string }>;
+		agents: Array<{ id: string }>;
 	};
 }): Map<
 	string,
-	{ kind: "provider" | "searchProvider" | "tool" | "command" | "event" | "view"; topic?: string }
+	{
+		kind:
+			| "provider"
+			| "searchProvider"
+			| "tool"
+			| "command"
+			| "event"
+			| "view"
+			| "skill"
+			| "hook"
+			| "mcpServer"
+			| "prompt"
+			| "agent";
+		topic?: string;
+	}
 > {
 	const contributions = new Map<
 		string,
-		{ kind: "provider" | "searchProvider" | "tool" | "command" | "event" | "view"; topic?: string }
+		{
+			kind:
+				| "provider"
+				| "searchProvider"
+				| "tool"
+				| "command"
+				| "event"
+				| "view"
+				| "skill"
+				| "hook"
+				| "mcpServer"
+				| "prompt"
+				| "agent";
+			topic?: string;
+		}
 	>();
 	for (const provider of manifest.contributes.providers)
 		contributions.set(provider.id, { kind: "provider" });
@@ -1112,6 +1248,13 @@ function getContributionMap(manifest: {
 	for (const event of manifest.contributes.events)
 		contributions.set(event.id, { kind: "event", topic: event.topic });
 	for (const view of manifest.contributes.views) contributions.set(view.id, { kind: "view" });
+	for (const skill of manifest.contributes.skills) contributions.set(skill.id, { kind: "skill" });
+	for (const hook of manifest.contributes.hooks) contributions.set(hook.id, { kind: "hook" });
+	for (const server of manifest.contributes.mcpServers)
+		contributions.set(server.id, { kind: "mcpServer" });
+	for (const prompt of manifest.contributes.prompts)
+		contributions.set(prompt.id, { kind: "prompt" });
+	for (const agent of manifest.contributes.agents) contributions.set(agent.id, { kind: "agent" });
 	return contributions;
 }
 
@@ -1126,6 +1269,11 @@ function validateActivationEvents(
 			commands: Array<{ id: string }>;
 			events: Array<{ id: string; topic: string }>;
 			views: Array<{ id: string }>;
+			skills: Array<{ id: string }>;
+			hooks: Array<{ id: string }>;
+			mcpServers: Array<{ id: string }>;
+			prompts: Array<{ id: string }>;
+			agents: Array<{ id: string }>;
 		};
 	},
 	ctx: z.RefinementCtx,
@@ -1220,6 +1368,11 @@ function validateContributionReferences(
 				scope: string;
 			}>;
 			themes: Array<{ id: string }>;
+			skills: Array<{ id: string }>;
+			hooks: Array<{ id: string }>;
+			mcpServers: Array<{ id: string }>;
+			prompts: Array<{ id: string }>;
+			agents: Array<{ id: string }>;
 		};
 	},
 	ctx: z.RefinementCtx,
@@ -1233,6 +1386,11 @@ function validateContributionReferences(
 		["events", manifest.contributes.events],
 		["views", manifest.contributes.views],
 		["themes", manifest.contributes.themes],
+		["skills", manifest.contributes.skills],
+		["hooks", manifest.contributes.hooks],
+		["mcpServers", manifest.contributes.mcpServers],
+		["prompts", manifest.contributes.prompts],
+		["agents", manifest.contributes.agents],
 	] as const;
 
 	for (const [kind, entries] of groups) {
@@ -1329,6 +1487,11 @@ function validateManifestCrossFields(
 			commands: unknown[];
 			events: unknown[];
 			views: unknown[];
+			skills: unknown[];
+			hooks: unknown[];
+			mcpServers: unknown[];
+			prompts: unknown[];
+			agents: unknown[];
 		};
 		configuration?: unknown;
 	},
@@ -1569,6 +1732,11 @@ export function getContributionIds(manifest: Manifest): string[] {
 		...manifest.contributes.events,
 		...manifest.contributes.views,
 		...manifest.contributes.themes,
+		...manifest.contributes.skills,
+		...manifest.contributes.hooks,
+		...manifest.contributes.mcpServers,
+		...manifest.contributes.prompts,
+		...manifest.contributes.agents,
 	].map((contribution) => contribution.id);
 }
 

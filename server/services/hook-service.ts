@@ -8,6 +8,7 @@ import { generateId } from "../lib/id";
 import { logger } from "../lib/logger";
 import { resolveProxyForUrl } from "../lib/net/proxy";
 import type { ProxyOverride, ProxyOverrideMode } from "../lib/settings/types";
+import { pluginRootEnv, resolvePluginPackageRoot } from "./plugin-root-resolver";
 
 // === Types ===
 
@@ -190,8 +191,8 @@ export const hookService = {
 		return allHooks.filter((h) => {
 			// Scope: global (null projectId) or matching project
 			if (h.projectId && h.projectId !== projectId) return false;
-			// Matcher: empty matches all, otherwise must match tool name
-			if (h.matcher && h.matcher !== toolName) return false;
+			// Matcher: empty matches all, otherwise a regular expression over the tool name.
+			if (!matchesMatcher(h.matcher, toolName)) return false;
 			return true;
 		});
 	},
@@ -205,9 +206,16 @@ export const hookService = {
 
 		try {
 			switch (hook.type) {
-				case "command":
-					result = await executeCommandHook(hook.command ?? "", input, hook.timeout);
+				case "command": {
+					// 插件提供的 hook 需要知道自己的包根：外置插件的命令里写的是
+					// `${PLUGIN_ROOT}/hooks/xxx.js` 这种相对定位。
+					const packageRoot = resolvePluginPackageRoot(hook.sourcePluginId);
+					result = await executeCommandHook(hook.command ?? "", input, hook.timeout, {
+						pluginId: hook.sourcePluginId,
+						packageRoot,
+					});
 					break;
+				}
 				case "http":
 					result = await executeHttpHook(
 						hook.url ?? "",
@@ -312,19 +320,65 @@ export const hookService = {
 	},
 };
 
+// === Matcher ===
+
+/** 正则编译结果的缓存：hook 会在每次工具调用时被匹配，重复编译没有意义。 */
+const matcherCache = new Map<string, RegExp | null>();
+
+function compileMatcher(matcher: string): RegExp | null {
+	const cached = matcherCache.get(matcher);
+	if (cached !== undefined) return cached;
+	let compiled: RegExp | null = null;
+	try {
+		compiled = new RegExp(matcher);
+	} catch {
+		// 非法正则退化为 null，调用方按字面量比较处理，不让一条写错的 matcher 拖垮整轮工具调用。
+		compiled = null;
+	}
+	// 缓存有界：matcher 来自配置，正常情况下只有个位数。
+	if (matcherCache.size > 200) matcherCache.clear();
+	matcherCache.set(matcher, compiled);
+	return compiled;
+}
+
+/**
+ * 判定一条 hook 的 matcher 是否命中当前工具名。
+ *
+ * 外置插件（Claude Code / Codex / Devin）的 `hooks.json` 里 matcher 是正则，
+ * 例如 `^exec$`、`^(edit|write|apply_patch)$`、`Edit|Write|MultiEdit`。
+ * 历史配置里写的是裸工具名（`Bash`），按字面量也能被同一条正则命中，
+ * 因此统一走正则匹配即可同时满足两种写法。
+ */
+export function matchesMatcher(matcher: string | null | undefined, toolName: string | undefined): boolean {
+	const pattern = matcher?.trim();
+	// 空 matcher 命中全部（与历史行为一致）。
+	if (!pattern) return true;
+	// 没有工具名（例如 Stop 事件）时，只有空 matcher 才算命中。
+	if (!toolName) return false;
+	const regex = compileMatcher(pattern);
+	if (!regex) return pattern === toolName;
+	return regex.test(toolName);
+}
+
 // === Command hook executor ===
 
 function executeCommandHook(
 	command: string,
 	input: HookInput,
 	timeout: number,
+	plugin?: { pluginId?: string | null; packageRoot?: string | null },
 ): Promise<HookResult> {
+	const pluginEnv = pluginRootEnv(plugin?.pluginId, plugin?.packageRoot ?? null);
 	return new Promise((resolve) => {
 		const proc = spawn("bash", ["-c", command], {
 			stdio: ["pipe", "pipe", "pipe"],
 			timeout: timeout * 1000,
 			cwd: input.cwd || undefined,
 			windowsHide: true,
+			// 插件来源的 hook 才能拿到 PLUGIN_ROOT；用户自建 hook 环境与之前完全一致。
+			...(Object.keys(pluginEnv).length > 0
+				? { env: { ...process.env, ...pluginEnv } }
+				: {}),
 		});
 
 		// Cap captured output to avoid unbounded memory growth from chatty commands

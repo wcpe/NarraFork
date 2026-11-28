@@ -1748,6 +1748,7 @@
 	"timeoutNotRunning": "Process is not running",
 	"commandSourceUser": "User",
 	"commandSourceProject": "Project",
+	"commandSourcePlugin": "From {{name}}",
 	"commandSourceGlobalSkill": "Global Skill",
 	"commandSourceProjectSkill": "Project Skill",
 	"commandSourceWorkspaceSkill": "Workspace Skill",

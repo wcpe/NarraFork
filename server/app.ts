@@ -73,6 +73,7 @@ import { openaiRoutes } from "./routes/openai";
 import { outlineRoutes } from "./routes/outline";
 import { pluginUiRoutes } from "./routes/plugin-ui";
 import { pluginRoutes } from "./routes/plugins";
+import { pluginCompatRoutes } from "./routes/plugin-compat";
 import { projectTeamRoutes } from "./routes/project-teams";
 import { projectRoutes } from "./routes/projects";
 import { promptLibraryRoutes } from "./routes/prompt-library";
@@ -535,6 +536,7 @@ app.route("/api/session-interchange", sessionInterchangeRoutes);
 app.route("/api/mcp", mcpRoutes);
 app.route("/api/model-catalog", modelCatalogRoutes);
 app.route("/api/plugins", pluginRoutes);
+app.route("/api/plugin-compat", pluginCompatRoutes);
 app.route("/api/uploads", uploadRoutes);
 // Streaming attachment staging. Deliberately outside /api/narrators: the narrator
 // router's body limit and work-admission middleware describe buffered request
