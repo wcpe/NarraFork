@@ -24,6 +24,16 @@ export interface AttachedForeignPlugin {
 	version: string;
 	flavor: "claude" | "codex" | "devin";
 	attachedAt: string;
+	/**
+	 * 三态开关里的"开/关"。
+	 *
+	 * 与原生插件的 enable/disable 对齐：禁用时**保留登记与配置**，只是不再
+	 * 同步 hook、不合并 MCP、不出现在技能与斜杠命令里。这样临时关掉一个护栏
+	 * 不需要断开重扫，重新启用时也不必重新走接入流程。
+	 *
+	 * 第三态"未接入"不是这里的字段——那就是不在登记里。
+	 */
+	enabled: boolean;
 }
 
 interface RegistryDocument {
@@ -43,7 +53,11 @@ export async function readRegistry(): Promise<RegistryDocument> {
 		if (!existsSync(path)) return EMPTY;
 		const parsed = JSON.parse(await readFile(path, "utf8")) as RegistryDocument;
 		if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.plugins)) return EMPTY;
-		return parsed;
+		// 旧登记没有 enabled 字段：缺省视为启用，保持升级前后行为一致。
+		return {
+			version: 1,
+			plugins: parsed.plugins.map((item) => ({ ...item, enabled: item.enabled !== false })),
+		};
 	} catch (error) {
 		logger.warn("Unreadable foreign plugin registry; treating as empty", {
 			error: error instanceof Error ? error.message : String(error),
@@ -60,11 +74,13 @@ async function writeRegistry(doc: RegistryDocument): Promise<void> {
 	await rename(tmp, path);
 }
 
-/** 登记（同 id 覆盖，用于升级后刷新版本）。 */
+/** 登记（同 id 覆盖，用于升级后刷新版本）。已接入的插件保留原有开关状态。 */
 export async function registerAttachedPlugin(entry: AttachedForeignPlugin): Promise<void> {
 	const doc = await readRegistry();
+	const existing = doc.plugins.find((item) => item.pluginId === entry.pluginId);
+	// 重新接入（如插件升级后重扫）不应把用户手动关掉的插件又打开。
 	const next = doc.plugins.filter((item) => item.pluginId !== entry.pluginId);
-	next.push(entry);
+	next.push({ ...entry, enabled: existing ? existing.enabled : entry.enabled });
 	await writeRegistry({ version: 1, plugins: next });
 }
 
@@ -84,4 +100,36 @@ export async function unregisterAttachedPlugin(
 
 export async function listAttachedPlugins(): Promise<AttachedForeignPlugin[]> {
 	return (await readRegistry()).plugins;
+}
+
+/**
+ * 只返回**已启用**的插件。
+ *
+ * 所有运行时读取（hook 同步、MCP 合并、技能列表、斜杠命令）都走这个入口，
+ * 因此"禁用"只需要改登记里的一个布尔值，不必去清理各处的派生数据。
+ */
+export async function listEnabledPlugins(): Promise<AttachedForeignPlugin[]> {
+	return (await readRegistry()).plugins.filter((item) => item.enabled !== false);
+}
+
+/** 切换启用状态；插件未接入时返回 undefined。 */
+export async function setPluginEnabled(
+	pluginId: string,
+	enabled: boolean,
+): Promise<AttachedForeignPlugin | undefined> {
+	const doc = await readRegistry();
+	const target = doc.plugins.find((item) => item.pluginId === pluginId);
+	if (!target) return undefined;
+	const updated: AttachedForeignPlugin = { ...target, enabled };
+	await writeRegistry({
+		version: 1,
+		plugins: doc.plugins.map((item) => (item.pluginId === pluginId ? updated : item)),
+	});
+	return updated;
+}
+
+export async function getAttachedPlugin(
+	pluginId: string,
+): Promise<AttachedForeignPlugin | undefined> {
+	return (await readRegistry()).plugins.find((item) => item.pluginId === pluginId);
 }

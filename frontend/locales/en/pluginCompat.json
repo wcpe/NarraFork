@@ -47,5 +47,16 @@
 	"skillsTitle": "Skills",
 	"skillsSubtitle": "Domain knowledge and workflows loaded on demand.",
 	"path": "Path",
-	"count": "Count"
+	"count": "Count",
+	"attachedTitle": "Attached plugins",
+	"attachedSubtitle": "The switch controls whether a plugin takes effect at runtime. Turning it off keeps the registration and configuration; it only stops syncing hooks, merging MCP servers, and listing its skills and commands.",
+	"attachedEmpty": "No external plugin attached yet.",
+	"colName": "Plugin",
+	"colFlavor": "Host",
+	"colVersion": "Version",
+	"colStatus": "Status",
+	"colActions": "Actions",
+	"enabledNotice": "Enabled {{name}}: synced {{hooks}} hooks and {{mcp}} MCP servers",
+	"disabledNotice": "Disabled {{name}}: removed {{hooks}} hooks and {{mcp}} MCP servers (registration kept)",
+	"detachIncomplete": "{{name}} was only partly cleaned up (done: {{step}}). The registration is kept, so detaching again continues the cleanup."
 }

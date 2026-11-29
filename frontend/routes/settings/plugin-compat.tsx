@@ -14,17 +14,20 @@ import {
 	Loader,
 	Paper,
 	Stack,
+	Switch,
 	Table,
 	Tabs,
 	Text,
 	TextInput,
 	Title,
 } from "@mantine/core";
-import { IconAlertCircle, IconPlugConnected, IconPlugConnectedX, IconSearch } from "@tabler/icons-react";
+import { IconAlertCircle, IconPlugConnected, IconPlugConnectedX, IconSearch, IconTrash } from "@tabler/icons-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	type AttachedForeignPlugin,
 	type ForeignPluginSummary,
 	pluginCompatApi,
 } from "../../lib/api/plugin-compat";
@@ -41,11 +44,20 @@ const FLAVOR_LABEL: Record<string, string> = {
 
 function PluginCompatPage() {
 	const { t } = useTranslation("pluginCompat");
+	const qc = useQueryClient();
 	const [path, setPath] = useState("");
 	const [plugin, setPlugin] = useState<ForeignPluginSummary | null>(null);
-	const [busy, setBusy] = useState<"scan" | "attach" | "detach" | null>(null);
+	const [busy, setBusy] = useState<"scan" | "attach" | "detach" | "toggle" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
+	/** 正在切换的那一行，避免整表按钮都跟着转圈。 */
+	const [togglingId, setTogglingId] = useState<string | null>(null);
+
+	const attachedQuery = useQuery({
+		queryKey: ["plugin-compat", "attached"],
+		queryFn: () => pluginCompatApi.listAttached(),
+	});
+	const attached: AttachedForeignPlugin[] = attachedQuery.data?.plugins ?? [];
 
 	/** 插件 id 用 name 作为稳定键：清单里没有反向域名，name 是唯一可靠标识。 */
 	const pluginId = plugin ? `compat.${plugin.name}` : "";
@@ -79,10 +91,64 @@ function PluginCompatPage() {
 				t("attached", { name: result.plugin.name }) +
 					` (${result.sync.created + result.sync.updated} hooks)`,
 			);
+			// 接入改变了列表，刷新它。
+			await qc.invalidateQueries({ queryKey: ["plugin-compat", "attached"] });
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
 			setBusy(null);
+		}
+	};
+
+	/** 列表行的启停：禁用保留登记与配置，只撤下运行时痕迹。 */
+	const toggle = async (item: AttachedForeignPlugin, next: boolean) => {
+		setTogglingId(item.pluginId);
+		setError(null);
+		try {
+			const result = await pluginCompatApi.setEnabled(item.pluginId, next);
+			setNotice(
+				next
+					? t("enabledNotice", {
+							name: item.name,
+							hooks: result.hooks ?? 0,
+							mcp: result.mcpServers ?? 0,
+						})
+					: t("disabledNotice", {
+							name: item.name,
+							hooks: result.removed ?? 0,
+							mcp: result.removedMcpServers ?? 0,
+						}),
+			);
+			await qc.invalidateQueries({ queryKey: ["plugin-compat", "attached"] });
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setTogglingId(null);
+		}
+	};
+
+	/** 列表行的断开：彻底移除登记与该插件的 hook / MCP。 */
+	const detachRow = async (item: AttachedForeignPlugin) => {
+		setTogglingId(item.pluginId);
+		setError(null);
+		try {
+			const result = await pluginCompatApi.detach(item.pluginId);
+			if (!result.completed) {
+				// 部分完成时照实说明，避免用户以为已经清干净了。
+				setError(
+					t("detachIncomplete", {
+						name: item.name,
+						step: (result.completedSteps ?? []).join(", ") || result.detail || "unknown",
+					}),
+				);
+			} else {
+				setNotice(t("detached", { name: item.name, count: result.removed ?? 0 }));
+			}
+			await qc.invalidateQueries({ queryKey: ["plugin-compat", "attached"] });
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setTogglingId(null);
 		}
 	};
 
@@ -165,6 +231,82 @@ function PluginCompatPage() {
 					</Text>
 				</Group>
 			)}
+
+			{/* 已接入插件：三态开关（启用 / 禁用 / 未接入）的可见载体。 */}
+			<div>
+				<Title order={4} mb={4}>
+					{t("attachedTitle")}
+				</Title>
+				<Text size="sm" c="dimmed" mb="sm">
+					{t("attachedSubtitle")}
+				</Text>
+				{attachedQuery.isLoading ? (
+					<Group justify="center" py="md">
+						<Loader size="sm" />
+					</Group>
+				) : attached.length === 0 ? (
+					<Paper withBorder p="lg" radius="md">
+						<Text size="sm" c="dimmed">
+							{t("attachedEmpty")}
+						</Text>
+					</Paper>
+				) : (
+					<Table striped withTableBorder>
+						<Table.Thead>
+							<Table.Tr>
+								<Table.Th>{t("colName")}</Table.Th>
+								<Table.Th>{t("colFlavor")}</Table.Th>
+								<Table.Th>{t("colVersion")}</Table.Th>
+								<Table.Th>{t("colStatus")}</Table.Th>
+								<Table.Th>{t("colActions")}</Table.Th>
+							</Table.Tr>
+						</Table.Thead>
+						<Table.Tbody>
+							{attached.map((item) => (
+								<Table.Tr key={item.pluginId}>
+									<Table.Td>
+										<Text size="sm" fw={500}>
+											{item.name}
+										</Text>
+										<Text size="xs" c="dimmed" lineClamp={1}>
+											{item.path}
+										</Text>
+									</Table.Td>
+									<Table.Td>
+										<Badge size="sm" variant="light">
+											{t(FLAVOR_LABEL[item.flavor] ?? "flavorClaude")}
+										</Badge>
+									</Table.Td>
+									<Table.Td>
+										<Text size="sm">{item.version}</Text>
+									</Table.Td>
+									<Table.Td>
+										<Switch
+											size="sm"
+											checked={item.enabled}
+											disabled={togglingId !== null}
+											onChange={(event) => toggle(item, event.currentTarget.checked)}
+											label={item.enabled ? t("enabled") : t("disabled")}
+										/>
+									</Table.Td>
+									<Table.Td>
+										<Button
+											size="xs"
+											variant="light"
+											color="orange"
+											leftSection={<IconTrash size={14} />}
+											disabled={togglingId !== null}
+											onClick={() => detachRow(item)}
+										>
+											{t("detach")}
+										</Button>
+									</Table.Td>
+								</Table.Tr>
+							))}
+						</Table.Tbody>
+					</Table>
+				)}
+			</div>
 
 			{!plugin && busy !== "scan" && (
 				<Paper withBorder p="xl" radius="md">

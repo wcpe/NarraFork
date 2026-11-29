@@ -22,8 +22,10 @@ import {
 	syncForeignPluginHooks,
 } from "../services/plugin-contribution-sync";
 import {
+	getAttachedPlugin,
 	listAttachedPlugins,
 	registerAttachedPlugin,
+	setPluginEnabled,
 	unregisterAttachedPlugin,
 } from "../services/plugin-foreign-registry";
 import { removeForeignMcpServers, syncForeignMcpServers } from "../services/plugin-foreign-runtime";
@@ -73,6 +75,8 @@ pluginCompatRoutes.post("/attach", async (c) => {
 		version: manifest.version,
 		flavor: manifest.flavor,
 		attachedAt: new Date().toISOString(),
+		// 接入即启用；已接入过的保留原开关状态（见 registerAttachedPlugin）。
+		enabled: true,
 	});
 
 	logger.info("Attached foreign plugin", {
@@ -88,17 +92,93 @@ pluginCompatRoutes.post("/attach", async (c) => {
 	});
 });
 
-/** 断开：只移除该插件同步进来的 hook，用户自建的不受影响。 */
+/**
+ * 断开：移除登记、该插件的 hook 与 MCP 声明。
+ *
+ * 三步按"先外部资源、后登记"的顺序执行，并把失败收敛成明确结果：
+ * 登记是唯一的事实来源，因此**必须最后删**——中途失败时登记还在，
+ * 用户重试 detach 就能把残留清干净，而不是留下"没登记却还在拦人"的 hook。
+ * 用户手配的 hook / server 全程不受影响（按 sourcePluginId 精确匹配）。
+ */
 pluginCompatRoutes.post("/detach", async (c) => {
 	const body = await c.req.json();
 	const parsed = z.object({ pluginId: z.string().min(1).max(256) }).safeParse(body);
 	if (!parsed.success) throw new ValidationError("Invalid detach request");
 
-	const removed = await removeForeignPluginHooks(parsed.data.pluginId);
-	// MCP 声明与登记一并撤销：用户手配的 server 不会被波及（按 sourcePluginId 精确匹配）。
-	const removedMcp = removeForeignMcpServers(parsed.data.pluginId);
-	await unregisterAttachedPlugin(parsed.data.pluginId);
-	return c.json({ pluginId: parsed.data.pluginId, removed, removedMcpServers: removedMcp });
+	const pluginId = parsed.data.pluginId;
+	const steps: string[] = [];
+	try {
+		const removed = await removeForeignPluginHooks(pluginId);
+		steps.push(`hooks:${removed}`);
+		const removedMcp = removeForeignMcpServers(pluginId);
+		steps.push(`mcp:${removedMcp}`);
+		// 最后删登记：前两步失败时登记仍在，重试可继续清理。
+		await unregisterAttachedPlugin(pluginId);
+		steps.push("registry:removed");
+
+		logger.info("Detached foreign plugin", { pluginId, steps: steps.join(",") });
+		return c.json({
+			pluginId,
+			removed,
+			removedMcpServers: removedMcp,
+			completed: true,
+		});
+	} catch (error) {
+		// 已完成的步骤照实回报，让调用方知道残留到什么程度。
+		logger.error("Detach failed partway", {
+			pluginId,
+			steps: steps.join(","),
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				pluginId,
+				completed: false,
+				completedSteps: steps,
+				step: "detach",
+				detail: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+/**
+ * 启用 / 禁用（三态开关的中间态）。
+ *
+ * 禁用保留登记与配置，只把 hook 与 MCP 从运行时撤下：重新启用时按登记的
+ * 目录重新同步即可，不必重新扫描接入。这与原生插件的 enable/disable 对齐。
+ */
+pluginCompatRoutes.post("/enabled", async (c) => {
+	const body = await c.req.json();
+	const parsed = z
+		.object({ pluginId: z.string().min(1).max(256), enabled: z.boolean() })
+		.safeParse(body);
+	if (!parsed.success) throw new ValidationError("Invalid toggle request");
+
+	const { pluginId, enabled } = parsed.data;
+	const existing = await getAttachedPlugin(pluginId);
+	if (!existing) throw new NotFoundError("Foreign plugin", pluginId);
+
+	if (enabled) {
+		// 重新启用：按登记目录重放 hook 与 MCP（目录可能已升级，顺带刷新）。
+		const sync = await syncForeignPluginHooks(pluginId, existing.path);
+		const mcpCount = await syncForeignMcpServers(pluginId, existing.path);
+		await setPluginEnabled(pluginId, true);
+		return c.json({
+			pluginId,
+			enabled: true,
+			hooks: sync.created + sync.updated,
+			mcpServers: mcpCount,
+		});
+	}
+
+	// 禁用：撤下运行时痕迹，但登记保留。
+	const removed = await removeForeignPluginHooks(pluginId);
+	const removedMcp = removeForeignMcpServers(pluginId);
+	await setPluginEnabled(pluginId, false);
+	logger.info("Disabled foreign plugin", { pluginId, removed, removedMcp });
+	return c.json({ pluginId, enabled: false, removed, removedMcpServers: removedMcp });
 });
 
 /** 已接入的外置插件列表（页面刷新时用）。 */

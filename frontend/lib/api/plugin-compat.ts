@@ -66,6 +66,17 @@ export interface ForeignPluginSyncResult {
 	diagnostics: string[];
 }
 
+/** 已接入的外置插件（三态：enabled=true / enabled=false / 不在列表里即未接入）。 */
+export interface AttachedForeignPlugin {
+	pluginId: string;
+	path: string;
+	name: string;
+	version: string;
+	flavor: ForeignHostFlavor;
+	attachedAt: string;
+	enabled: boolean;
+}
+
 export const pluginCompatApi = {
 	/** 判断一个目录是否是可适配的外置插件。 */
 	scan: (path: string) =>
@@ -84,11 +95,36 @@ export const pluginCompatApi = {
 			{ method: "POST", body: JSON.stringify({ path, pluginId }) },
 		),
 
-	/** 断开：只移除该插件同步进来的 hook。 */
+	/** 断开：移除登记与该插件的 hook / MCP。 */
 	detach: (pluginId: string) =>
-		request<{ pluginId: string; removed: number }>("/plugin-compat/detach", {
+		request<{
+			pluginId: string;
+			removed?: number;
+			removedMcpServers?: number;
+			completed: boolean;
+			completedSteps?: string[];
+			detail?: string;
+		}>("/plugin-compat/detach", {
 			method: "POST",
 			body: JSON.stringify({ pluginId }),
+		}),
+
+	/** 已接入列表（含启停状态）。 */
+	listAttached: () =>
+		request<{ plugins: AttachedForeignPlugin[] }>("/plugin-compat/attached"),
+
+	/** 启用 / 禁用：保留登记与配置，只切换运行时是否生效。 */
+	setEnabled: (pluginId: string, enabled: boolean) =>
+		request<{
+			pluginId: string;
+			enabled: boolean;
+			hooks?: number;
+			mcpServers?: number;
+			removed?: number;
+			removedMcpServers?: number;
+		}>("/plugin-compat/enabled", {
+			method: "POST",
+			body: JSON.stringify({ pluginId, enabled }),
 		}),
 };
 

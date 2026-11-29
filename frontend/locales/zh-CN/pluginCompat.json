@@ -47,5 +47,16 @@
 	"skillsTitle": "技能",
 	"skillsSubtitle": "按需加载的领域知识与流程。",
 	"path": "路径",
-	"count": "数量"
+	"count": "数量",
+	"attachedTitle": "已接入的插件",
+	"attachedSubtitle": "开关控制插件是否在运行时生效：关闭后保留登记与配置，只是不再同步钩子、不合并 MCP、不出现在技能与斜杠命令里。",
+	"attachedEmpty": "还没有接入任何外置插件。",
+	"colName": "插件",
+	"colFlavor": "宿主生态",
+	"colVersion": "版本",
+	"colStatus": "状态",
+	"colActions": "操作",
+	"enabledNotice": "已启用 {{name}}：同步 {{hooks}} 条钩子、{{mcp}} 个 MCP 服务",
+	"disabledNotice": "已禁用 {{name}}：撤下 {{hooks}} 条钩子、{{mcp}} 个 MCP 服务（登记与配置保留）",
+	"detachIncomplete": "{{name}} 只完成了部分清理（已完成：{{step}}）。登记仍然保留，再次断开即可继续清理。"
 }

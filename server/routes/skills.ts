@@ -9,7 +9,7 @@ import {
 	updateProjectSkillSchema,
 } from "../lib/validators";
 import { requireAdmin, requireAuth } from "../middleware/auth";
-import { listAttachedPlugins } from "../services/plugin-foreign-registry";
+import { listEnabledPlugins } from "../services/plugin-foreign-registry";
 import { foreignSkillRoots } from "../services/plugin-foreign-runtime";
 import { skillService } from "../services/skill-service";
 
@@ -202,7 +202,8 @@ function readSkillFrontmatter(path: string): { name?: string; description?: stri
 async function readAttachedPluginSkills(): Promise<
 	Array<{ name: string; description: string; location: string; pluginId: string }>
 > {
-	const attached = await listAttachedPlugins();
+	// 只取已启用的：禁用的插件不该出现在技能列表里。
+	const attached = await listEnabledPlugins();
 	const out: Array<{ name: string; description: string; location: string; pluginId: string }> = [];
 	for (const plugin of attached) {
 		const roots = await foreignSkillRoots([plugin]);

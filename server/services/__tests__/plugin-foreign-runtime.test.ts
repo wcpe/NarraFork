@@ -83,6 +83,7 @@ describe("登记与技能目录", () => {
 			version: "0.4.1",
 			flavor: "claude",
 			attachedAt: new Date().toISOString(),
+			enabled: true,
 		});
 		expect((await listAttachedPlugins()).some((p) => p.pluginId === PLUGIN_ID)).toBe(true);
 		await unregisterAttachedPlugin(PLUGIN_ID);
@@ -94,5 +95,54 @@ describe("登记与技能目录", () => {
 		expect(roots).toHaveLength(1);
 		expect(roots[0].name).toBe("privacy-guard");
 		expect(roots[0].dir.replace(/\\/g, "/")).toContain("skills/privacy-guard");
+	});
+});
+
+describe("三态开关", () => {
+	test("禁用后不再出现在已启用列表，但登记仍在", async () => {
+		const { listEnabledPlugins, setPluginEnabled } = await import("../plugin-foreign-registry");
+		await registerAttachedPlugin({
+			pluginId: PLUGIN_ID,
+			path: ROOT,
+			name: "privacy-guard",
+			version: "0.4.1",
+			flavor: "claude",
+			attachedAt: new Date().toISOString(),
+			enabled: true,
+		});
+
+		expect((await listEnabledPlugins()).some((p) => p.pluginId === PLUGIN_ID)).toBe(true);
+		await setPluginEnabled(PLUGIN_ID, false);
+		// 关键：已启用列表里没了，但整份登记还在——这就是"禁用 ≠ 未接入"。
+		expect((await listEnabledPlugins()).some((p) => p.pluginId === PLUGIN_ID)).toBe(false);
+		expect((await listAttachedPlugins()).some((p) => p.pluginId === PLUGIN_ID)).toBe(true);
+
+		await setPluginEnabled(PLUGIN_ID, true);
+		expect((await listEnabledPlugins()).some((p) => p.pluginId === PLUGIN_ID)).toBe(true);
+	});
+
+	test("重新接入不会把已禁用的插件又打开", async () => {
+		const { setPluginEnabled } = await import("../plugin-foreign-registry");
+		const entry = {
+			pluginId: PLUGIN_ID,
+			path: ROOT,
+			name: "privacy-guard",
+			version: "0.4.1",
+			flavor: "claude" as const,
+			attachedAt: new Date().toISOString(),
+			enabled: true,
+		};
+		await registerAttachedPlugin(entry);
+		await setPluginEnabled(PLUGIN_ID, false);
+		// 插件升级后重扫接入：用户手动关掉的状态必须保留。
+		await registerAttachedPlugin({ ...entry, version: "0.5.0" });
+		const found = (await listAttachedPlugins()).find((p) => p.pluginId === PLUGIN_ID);
+		expect(found?.enabled).toBe(false);
+		expect(found?.version).toBe("0.5.0");
+	});
+
+	test("未接入的 id 切换启用返回 undefined", async () => {
+		const { setPluginEnabled } = await import("../plugin-foreign-registry");
+		expect(await setPluginEnabled("compat.nope", true)).toBeUndefined();
 	});
 });

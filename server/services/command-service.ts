@@ -264,9 +264,10 @@ export async function getAvailableCommands(
  */
 async function getPluginCommands(): Promise<ResolvedCommand[]> {
 	try {
-		const { listAttachedPlugins } = await import("./plugin-foreign-registry");
+		const { listEnabledPlugins } = await import("./plugin-foreign-registry");
 		const { foreignPromptCommands } = await import("./plugin-foreign-runtime");
-		const attached = await listAttachedPlugins();
+		// 只取已启用的：禁用的插件不该出现在斜杠菜单里。
+		const attached = await listEnabledPlugins();
 		if (attached.length === 0) return [];
 		const prompts = await foreignPromptCommands(attached);
 		return prompts.map((item) => ({
