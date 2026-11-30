@@ -1,0 +1,6 @@
+{
+	"version": "0.9.16-wcpe.2",
+	"date": "2026-11-30",
+	"en": "## New Features\n\n- New setting **Compaction model follows the session model** (Settings → Models). When on, compaction summarizes with the model the compacted session is currently running instead of a single fixed auxiliary model, so a long context is never summarized by a weaker or smaller-window model than the session itself uses. Titles, translation and prompt optimization keep using the Summary Model.\n- It is off by default, so compaction behaviour is unchanged until you turn it on.\n\n## Notes\n\n- Compact, segment compact and mid-turn compact all honour the switch; the recorded compact marker and progress event report the model actually used.",
+	"zh-CN": "## 新增功能\n\n- 新增设置项**压缩模型跟随会话模型**（设置 → 模型）。开启后，压缩上下文时使用被压缩会话当前正在运行的模型，而不是写死一个辅助模型，避免长上下文被能力更弱或窗口更小的模型总结。标题、翻译、提示词优化仍使用摘要模型。\n- 默认关闭，因此开启前压缩行为与之前完全一致。\n\n## 说明\n\n- 历史压缩、分段压缩与回合中压缩都遵循该开关；压缩标记与进度事件记录的是实际使用的模型。"
+}

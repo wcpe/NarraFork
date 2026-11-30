@@ -63,6 +63,8 @@ export interface InstanceSettingsState {
 	defaultModel: string;
 	permissionMode: string;
 	summaryModel: string;
+	/** 压缩时让摘要模型跟随被压缩会话当前使用的模型。 */
+	summaryModelFollowsSession: boolean;
 	translationModel: string;
 	promptOptimizeModel: string;
 	promptOptimizeContextMaxMessages: number;
@@ -302,6 +304,7 @@ function makeDefaults(): InstanceSettingsState {
 		defaultModel: "",
 		permissionMode: "bypassPermissions",
 		summaryModel: "",
+		summaryModelFollowsSession: false,
 		translationModel: "__summary__",
 		promptOptimizeModel: "__summary__",
 		promptOptimizeContextMaxMessages: 3,
@@ -413,6 +416,7 @@ export function useInstanceSettings(): UseInstanceSettingsReturn {
 				brandName: settings.branding?.name ?? "",
 				brandIconColor: settings.branding?.iconColor ?? DEFAULT_BRAND_ICON_COLOR,
 				...readInstanceModelRefs(settings.agent),
+				summaryModelFollowsSession: settings.agent?.summaryModelFollowsSession ?? false,
 				permissionMode: settings.agent?.defaultPermissionMode ?? "default",
 				defaultNarratorVisibility: settings.agent?.defaultNarratorVisibility ?? "auto",
 				defaultNarratorWriteAudience: settings.agent?.defaultNarratorWriteAudience ?? "auto",
@@ -572,6 +576,7 @@ export function useInstanceSettings(): UseInstanceSettingsReturn {
 					defaultModel: state.defaultModel,
 					defaultPermissionMode: state.permissionMode,
 					summaryModel: state.summaryModel,
+					summaryModelFollowsSession: state.summaryModelFollowsSession,
 					translationModel: state.translationModel,
 					promptOptimizeModel: state.promptOptimizeModel,
 					promptOptimizeContextMaxMessages: state.promptOptimizeContextMaxMessages,

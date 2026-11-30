@@ -14,6 +14,7 @@ import { logger } from "../lib/logger";
 import { parseSubstatus } from "../lib/narrator-utils";
 import type { Locale } from "../lib/prompt-i18n";
 import {
+	FOLLOW_DEFAULT_MODEL,
 	FOLLOW_SUMMARY_MODEL,
 	getAutoCompactKeepPairs,
 	getCompactMaxRetries,
@@ -1302,6 +1303,30 @@ async function retryFailedCompactUnlocked(
 	}
 }
 
+/**
+ * 压缩该用哪个模型。
+ *
+ * 默认沿用 `agent.summaryModel`（标题 / 翻译 / 提示优化共用的那个辅助模型）。
+ * 打开 `summaryModelFollowsSession` 后改为跟随“被压缩会话当前使用的模型”：
+ * 会话用了什么模型，压缩就用什么模型，避免长上下文被一个能力/窗口更小的模型总结。
+ * 读不到会话行时回落到 `summaryModel`，不让压缩因为一次读失败而没有模型可用。
+ */
+async function resolveCompactModel(narratorId: string): Promise<string> {
+	const summaryModel = settings.agent.summaryModel;
+	if (settings.agent.summaryModelFollowsSession !== true) return summaryModel;
+	try {
+		const narrator = await narratorService.getById(narratorId);
+		const sessionModel = narrator.model ?? FOLLOW_DEFAULT_MODEL;
+		return resolveEffectiveModel(sessionModel);
+	} catch (err) {
+		logger.warn("Could not read the session model for compact; using the summary model", {
+			narratorId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return summaryModel;
+	}
+}
+
 /** Everything one history-compact run needs. Named to keep call sites readable. */
 interface DoRunCustomCompactArgs {
 	narratorId: string;
@@ -1325,7 +1350,7 @@ async function doRunCustomCompact({
 	options,
 	hooks,
 }: DoRunCustomCompactArgs): Promise<boolean> {
-	let selectedModel = options?.model?.trim() || settings.agent.summaryModel;
+	let selectedModel = options?.model?.trim() || (await resolveCompactModel(narratorId));
 	const replacementFields = compactReplacementFields(options);
 	const isRetry = options?.preparedRetryMessage != null;
 	logger.info("Starting custom compact", {
@@ -1829,17 +1854,12 @@ async function doRunSegmentCompact({
 		await narratorService.persistSegmentCompactMarker(narratorId, messageIds);
 	const lock = compactLocks.get(narratorId);
 	if (lock) lock.messageId = markerMsg.id;
-	let selectedModel = settings.agent.summaryModel;
 	let contextWindowSource: ModelContextWindowSource | undefined;
-	const compactProgress = createCompactProgressReporter({
-		narratorId,
-		messageId: markerMsg.id,
-		mode: "blocking",
-		model: selectedModel,
-		startedAt: markerMsg.createdAt,
-		isSegment: true,
-		onActivity: hooks?.beat,
-	});
+	// 在 try 内赋值：压缩模型要跟随会话模型，而解析它可能抛错，需要被下面的 catch 收住。
+	// 声明为可能 undefined，因为解析失败时它永远没被创建，catch 里必须能安全跳过。
+	let compactProgress: ReturnType<typeof createCompactProgressReporter> | undefined;
+	// 声明在 try 之前：catch 里落失败标记时要记下用的是哪个模型。
+	let segmentModel = "";
 
 	try {
 		broadcastToNarrator(narratorId, { type: "message", narratorId, message: markerMsg });
@@ -1849,11 +1869,26 @@ async function doRunSegmentCompact({
 			narratorId,
 			hiddenMessageIds,
 		});
+		// 压缩模型在这里才解析：它要跟随会话模型，而会话模型可能在标记落库后才确定。
+		segmentModel = await resolveCompactModel(narratorId);
+		contextWindowSource = getSummaryModelContextWindowDetail(segmentModel).source;
+		const progress = createCompactProgressReporter({
+			narratorId,
+			messageId: markerMsg.id,
+			mode: "blocking",
+			model: segmentModel,
+			reasoningEffort: resolveDefaultReasoningEffort(undefined, segmentModel),
+			startedAt: "createdAt" in markerMsg ? markerMsg.createdAt : new Date().toISOString(),
+			isSegment: true,
+			contextWindowSource,
+			...(hooks?.beat ? { onActivity: hooks.beat } : {}),
+		});
+		compactProgress = progress;
 		broadcastToNarrator(narratorId, { type: "compacting", narratorId, mode: "blocking" });
 		const messages = await narratorService.getMessagesForSegmentCompact(narratorId, messageIds);
 
 		if (messages.length === 0) {
-			compactProgress.finish();
+			progress.finish();
 			await narratorService.deleteSegmentCompact(narratorId, markerMsg.id);
 			await setCompactingSubstatus(narratorId, "blocking", false);
 			await broadcastCompactDone(narratorId, {
@@ -1870,12 +1905,14 @@ async function doRunSegmentCompact({
 			locale,
 			messages,
 			signal,
-			model: selectedModel,
+			model: segmentModel,
 			progress: compactProgress,
 			onProgress: hooks?.beat,
 			userId,
 			onModelChange: (model, source) => {
-				selectedModel = model;
+				// 上游的进度报告器会在必要时切换模型（失败重试会换候选），
+				// 落地标记必须记下**实际用的那个**，不是最初解析出来的那个。
+				segmentModel = model;
 				contextWindowSource = source;
 			},
 		});
@@ -1889,7 +1926,7 @@ async function doRunSegmentCompact({
 			narratorId,
 			summary,
 			contextPercent,
-			{ model: selectedModel },
+			{ model: segmentModel },
 		);
 
 		let contextPercentAfter = contextPercent;
@@ -1943,7 +1980,7 @@ async function doRunSegmentCompact({
 		const failedMsg = await narratorService
 			.finalizeSegmentCompact(markerMsg.id, narratorId, failedSummary, undefined, {
 				status: "failed",
-				model: selectedModel,
+				model: segmentModel,
 				error: errorMsg,
 			})
 			.catch((e) => {

@@ -99,6 +99,8 @@ function SettingsModelsPage() {
 				setDefaultModel={is.setDefaultModel}
 				summaryModel={is.summaryModel}
 				setSummaryModel={is.setSummaryModel}
+				summaryModelFollowsSession={is.summaryModelFollowsSession}
+				setSummaryModelFollowsSession={is.setSummaryModelFollowsSession}
 				translationModel={is.translationModel}
 				setTranslationModel={is.setTranslationModel}
 				promptOptimizeModel={is.promptOptimizeModel}

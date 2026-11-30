@@ -454,6 +454,7 @@ export const updateSettingsSchema = z
 				defaultNarratorWriteAudience: defaultNarratorWriteAudienceSchema,
 				defaultStartInPlanMode: z.boolean(),
 				summaryModel: z.string(),
+				summaryModelFollowsSession: z.boolean(),
 				translationModel: z.string(),
 				promptOptimizeModel: z.string(),
 				promptOptimizeContextMaxMessages: z.number().int().min(1).max(50),

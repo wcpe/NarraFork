@@ -1,5 +1,5 @@
 import type { ComboboxData, ComboboxItemGroup, OptionsFilter } from "@mantine/core";
-import { Alert, Button, MultiSelect, NumberInput, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, MultiSelect, NumberInput, Select, Stack, Switch, Text } from "@mantine/core";
 import {
 	isSubagentReasoningEffort,
 	SUBAGENT_POOL_TYPES,
@@ -62,6 +62,9 @@ export interface ModelsSectionProps {
 	setDefaultModel: (v: string) => void;
 	summaryModel: string;
 	setSummaryModel: (v: string) => void;
+	/** 压缩时让摘要模型跟随被压缩会话当前使用的模型。 */
+	summaryModelFollowsSession: boolean;
+	setSummaryModelFollowsSession: (v: boolean) => void;
 	translationModel: string;
 	setTranslationModel: (v: string) => void;
 	promptOptimizeModel: string;
@@ -108,6 +111,8 @@ export function ModelsSection({
 	setDefaultModel,
 	summaryModel,
 	setSummaryModel,
+	summaryModelFollowsSession,
+	setSummaryModelFollowsSession,
 	translationModel,
 	setTranslationModel,
 	promptOptimizeModel,
@@ -262,8 +267,17 @@ export function ModelsSection({
 				}}
 			/>
 			{missingPinAlert(defaultModel, "default")}
+			<Switch
+				label={t("summaryModelFollowsSession")}
+				description={t("summaryModelFollowsSessionDesc")}
+				checked={summaryModelFollowsSession}
+				onChange={(event) => setSummaryModelFollowsSession(event.currentTarget.checked)}
+			/>
 			<Select
 				label={t("summaryModel")}
+				description={
+					summaryModelFollowsSession ? t("summaryModelFollowedBySessionHint") : undefined
+				}
 				data={prefixedModelsNoSummary}
 				searchable
 				filter={modelOptionsFilter}

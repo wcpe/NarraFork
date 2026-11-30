@@ -810,6 +810,13 @@ export interface NarraForkSettings {
 		/** Whether newly-created narrators should start with the plan trait enabled. */
 		defaultStartInPlanMode: boolean;
 		summaryModel: string;
+		/**
+		 * 压缩时是否让摘要模型跟随“被压缩会话当前使用的模型”。
+		 *
+		 * 开启后 `summaryModel` 仍然保留（用于标题、翻译等其它辅助任务），只有
+		 * 压缩改为按会话取模型；关闭时压缩沿用 `summaryModel`，行为与旧版一致。
+		 */
+		summaryModelFollowsSession: boolean;
 		/** Model used to translate reasoning blocks. "__summary__" follows summaryModel dynamically. */
 		translationModel: string;
 		/** Model used for prompt optimization. "__summary__" follows summaryModel dynamically. */

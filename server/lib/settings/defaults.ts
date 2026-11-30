@@ -80,6 +80,9 @@ export const DEFAULTS: NarraForkSettings = {
 		// `checkSummaryModelAvailable` would then fail it and open the picker on a
 		// fresh install.
 		summaryModel: "",
+		// 默认关闭：保持旧行为（压缩用 summaryModel），避免升级后压缩成本/质量
+		// 在用户不知情的情况下变成"跟随当前会话模型"。
+		summaryModelFollowsSession: false,
 		translationModel: "__summary__",
 		promptOptimizeModel: "__summary__",
 		promptOptimizeContextMaxMessages: 3,
@@ -604,8 +607,12 @@ export const SETTING_DOCS: Record<string, FieldDoc> = {
 	},
 
 	"agent.summaryModel": {
-		desc: "用于生成摘要的模型。用于压缩上下文、标题生成等辅助任务。应选择速度快成本低的模型。留空则跟随默认模型。",
+		desc: "用于生成摘要的模型。用于压缩上下文、标题生成等辅助任务。应选择速度快成本低的模型。留空则跟随默认模型。开启“压缩模型跟随会话模型”后，压缩不再使用此项。",
 		type: "string",
+	},
+	"agent.summaryModelFollowsSession": {
+		desc: "压缩时让摘要模型跟随被压缩会话当前使用的模型。开启后压缩按会话取模型，summaryModel 仍用于标题、翻译等其它辅助任务；关闭则压缩沿用 summaryModel。",
+		type: "boolean",
 	},
 	"agent.translationModel": {
 		desc: "用于翻译 reasoning/thinking 块的模型。默认 __summary__，动态跟随 summaryModel。",
