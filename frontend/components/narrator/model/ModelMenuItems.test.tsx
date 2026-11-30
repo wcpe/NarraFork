@@ -440,10 +440,16 @@ test("paginated aggregation members preserve pins and never mix their cursors wi
 		await flush();
 	};
 	const click = async (text: string) => {
+		// 供应商按钮文案带上了"N providers"，按前缀匹配以免绑死具体措辞。
 		const target = Array.from(host.querySelectorAll("button")).find(
-			(row) => row.textContent === text,
+			(row) => (row.textContent ?? "").trim().startsWith(text),
 		);
-		if (!target) throw new Error(`Missing paginated choice: ${text}`);
+		if (!target)
+			throw new Error(
+				`Missing paginated choice: ${text}; have=${JSON.stringify(
+					Array.from(host.querySelectorAll("button")).map((b) => b.textContent),
+				)}`,
+			);
 		await act(async () => target.click());
 		await flush();
 	};

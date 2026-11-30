@@ -3221,7 +3221,13 @@
 		"expired": "订阅已过期",
 		"expiresAt": "到期时间",
 		"remainingAmount": "剩余 {{amount}}",
-		"window": { "5h": "5小时", "daily": "日", "weekly": "周", "monthly": "月", "other": "额度" }
+		"window": {
+			"5h": "5小时",
+			"daily": "日",
+			"weekly": "周",
+			"monthly": "月",
+			"other": "额度"
+		}
 	},
 	"quotaPanel": {
 		"short5h": "5h",
@@ -3527,5 +3533,12 @@
 		"reviewClear": "通过",
 		"reviewBlocker": "有阻塞问题",
 		"minutes": "{{count}} 分钟后"
-	}
+	},
+	"modelSourcesOf": "{{model}} 的供应商",
+	"modelSourcesHint": "选择左侧模型以查看它的供应商",
+	"modelSourcesEmpty": "该模型暂无可用供应商",
+	"modelSourcesCount": "{{count}} 个供应商",
+	"modelSourcesCountHint": "展开查看这 {{count}} 个供应商",
+	"modelSourcesLayer": "按供应商查看该模型",
+	"modelAggregationLayer": "查看聚合成员"
 }

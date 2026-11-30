@@ -3538,5 +3538,12 @@
 		"reviewClear": "clear",
 		"reviewBlocker": "blocking issues",
 		"minutes": "in {{count}} min"
-	}
+	},
+	"modelSourcesOf": "Sources of {{model}}",
+	"modelSourcesHint": "Pick a model on the left to see its providers",
+	"modelSourcesEmpty": "No provider offers this model",
+	"modelSourcesCount": "{{count}} providers",
+	"modelSourcesCountHint": "Expand to see these {{count}} providers",
+	"modelSourcesLayer": "Providers for this model",
+	"modelAggregationLayer": "Aggregation members"
 }
