@@ -63,14 +63,16 @@ export function PaginatedModelMenuItems({
 	 * 因此双栏模式下先按 `auto` 范围把候选全部拉到本地（置顶的 auto 条目数量有限），
 	 * 再交给 `ModelSourceBrowser` 做两栏联动。分页视图保持原有按需读取。
 	 *
-	 * 默认仍是 `provider`：分页版此前没有双栏，默认切成双栏会改变所有人的既有
-	 * 行为（多两次请求、界面结构也变），由用户点击切换更合适。
+	 * 默认 `model`（双栏）：会话里最常问的就是"这个模型是哪个供应商的"，
+	 * 单栏要么只给一个来源数、要么藏在下钻层里，都要多点一次。代价是首屏多一次
+	 * auto 列表与来源查询，用户手动切到「供应商」后就不再发起。
 	 */
 	const [mode, setMode] = useState<"model" | "provider">(() => {
 		try {
-			return localStorage.getItem(MODEL_MENU_MODE_KEY) === "model" ? "model" : "provider";
+			// 只有明确存过 `provider` 才留在单栏，其余（含首次使用）都进双栏。
+			return localStorage.getItem(MODEL_MENU_MODE_KEY) === "provider" ? "provider" : "model";
 		} catch {
-			return "provider";
+			return "model";
 		}
 	});
 	useEffect(() => {

@@ -257,7 +257,10 @@ test("paginated menu gates reads, pages by gesture, and waits for Chinese compos
 	const originalFetch = globalThis.fetch;
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const calls: URL[] = [];
-	localStorage.getItem = (key: string) => (key === "narrafork_token" ? "menu-actor" : null);
+	// 这两个用例验证的是分页读取行为，显式固定为单栏——
+	// 双栏会额外请求 auto 列表与来源，会干扰这里的请求数断言。
+	localStorage.getItem = (key: string) =>
+		key === "narrafork_model_menu_mode" ? "provider" : key === "narrafork_token" ? "menu-actor" : null;
 	globalThis.fetch = (async (url: unknown) => {
 		const parsed = new URL(String(url), "http://test");
 		calls.push(parsed);
@@ -353,7 +356,10 @@ test("paginated aggregation members preserve pins and never mix their cursors wi
 	const defaulted: string[] = [];
 	const summarized: string[] = [];
 	const details: ModelOption[] = [];
-	localStorage.getItem = (key: string) => (key === "narrafork_token" ? "menu-actor" : null);
+	// 这两个用例验证的是分页读取行为，显式固定为单栏——
+	// 双栏会额外请求 auto 列表与来源，会干扰这里的请求数断言。
+	localStorage.getItem = (key: string) =>
+		key === "narrafork_model_menu_mode" ? "provider" : key === "narrafork_token" ? "menu-actor" : null;
 	globalThis.fetch = (async (url: unknown) => {
 		const parsed = new URL(String(url), "http://test");
 		calls.push(parsed);

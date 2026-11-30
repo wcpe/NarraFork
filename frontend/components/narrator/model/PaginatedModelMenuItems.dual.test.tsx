@@ -189,14 +189,23 @@ describe("PaginatedModelMenuItems 双栏集成", () => {
 		expect(queries.some((q) => q.sourceModelId)).toBe(false);
 	});
 
-	test("默认模式是 provider（不改变既有行为）", async () => {
-		// localStorage 里没有记录时，不应进入双栏
+	test("默认进入双栏（首次使用即可看到供应商）", async () => {
+		// localStorage 里没有任何记录 = 首次使用，应当直接进双栏。
 		env.localStorage = {
 			getItem: () => null,
 			setItem: () => {},
 			removeItem: () => {},
 			clear: () => {},
 		};
+		await render();
+		const text = visibleText();
+		expect(text).toContain("Sources of");
+		expect(text).toContain("nustarapi");
+	});
+
+	test("明确选过「供应商」后，下次打开保持单栏", async () => {
+		// 用户主动切到单栏是明确意愿，不能被默认值覆盖。
+		mode = "provider";
 		await render();
 		expect(visibleText()).not.toContain("Sources of");
 	});
