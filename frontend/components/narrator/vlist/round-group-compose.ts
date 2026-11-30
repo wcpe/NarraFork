@@ -128,6 +128,36 @@ export function formatTokenCount(tokens: number | undefined): string {
 }
 
 /**
+ * 一轮里所有文件改动的增删行数之和。
+ *
+ * 直接复用每个工具卡自己的 `data.diffStats`（由 `toolDiffStatsFields` 在 adapter
+ * 层算好、并从工具元数据读取权威值），而不是在这里重算 diff：重算必然要碰
+ * `inputJson` 的截断副本，会把「被砍掉一半的内容」当成真实改动计数。
+ *
+ * ⚠️ 语义同 `resolveFileDiffStats`：**没测量到不等于 0**。全部元素都没有行数时
+ * 返回 undefined（折叠头不显示这一段），只有真的测到 0 才显示 +0/-0 —— 否则
+ * 一次 Bash-only 的轮会看起来「改了 0 行」，比不显示更容易误导。
+ */
+export function sumRoundDiffStats(
+	folded: readonly { spec: ElementSpec }[],
+): { added: number; removed: number } | undefined {
+	let added = 0;
+	let removed = 0;
+	let measured = false;
+	for (const item of folded) {
+		const stats = (item.spec.data as { diffStats?: unknown } | null | undefined)?.diffStats;
+		if (!stats || typeof stats !== "object") continue;
+		const { added: a, removed: r } = stats as { added?: unknown; removed?: unknown };
+		if (typeof a !== "number" || typeof r !== "number") continue;
+		if (!Number.isFinite(a) || !Number.isFinite(r)) continue;
+		added += a;
+		removed += r;
+		measured = true;
+	}
+	return measured ? { added, removed } : undefined;
+}
+
+/**
  * 把元素序列按轮折叠计划重写。
  *
  * 返回新数组；没有任何一轮被折时**返回原引用**（调用方可据此跳过下游重算）。
@@ -173,9 +203,11 @@ export function composeRoundGroups(
 			(options.readTime ? spanOf(folded, specs, plan.segment, options.readTime) : undefined);
 		const tokens = head ? options.readTokens?.(head) : undefined;
 		const headerHeight = roundGroupHeaderHeight();
+		const diffStats = sumRoundDiffStats(folded);
 		const data: RoundGroupData = {
 			title: options.buildTitle({ durationMs, tokens, segment: plan.segment }),
 			childCount: folded.length,
+			...(diffStats ? { diffStats } : {}),
 		};
 		out.push({
 			spec: {

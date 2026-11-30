@@ -111,6 +111,13 @@ export interface NarratorInteractionStatusBarProps {
 		color: string;
 		plan: WorkIndicatorPlan;
 		statusBarDisplay: StatusBarDisplay;
+		/**
+		 * 「当前在干什么」的一句阶段小结（"正在读 recent-tabs-service.ts"）。
+		 *
+		 * 由前端按本轮工具流本地生成，不调用模型；为空表示没有可说的（还没用工具），
+		 * 此时退回 `statusBarDisplay` 的枚举标签，不编造内容。
+		 */
+		progressPhrase?: string | null;
 		isRetrying: boolean;
 		isCompacting: boolean;
 		currentSpecTask: SpecTaskItem | null;
@@ -471,7 +478,12 @@ export function NarratorInteractionStatusBar(props: NarratorInteractionStatusBar
 							<TruncatedText
 								size="xs"
 								c="dimmed"
-								text={t(workIndicator.statusBarDisplay.labelKey)}
+								text={
+									// 有阶段小结就显示它：读者想知道的是"在做什么事"，
+									// 而不是"工作中"这类枚举标签。没有可说的才退回标签。
+									workIndicator.progressPhrase?.trim() ||
+									t(workIndicator.statusBarDisplay.labelKey)
+								}
 							/>
 							{tasks.supported && tasks.buttonEnabled && (
 								<BackgroundTasksStatusButton

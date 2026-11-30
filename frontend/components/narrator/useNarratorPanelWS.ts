@@ -44,6 +44,7 @@ import {
 import { localizeNarratorError } from "./error-localization";
 import { withQueueSubstatus } from "./header/narrator-status-bar";
 import { isForeignSubagentRow } from "./message/nested-rows";
+import type { ProgressToolSample } from "./interaction/turn-progress-phrase";
 import type {
 	ContentBlock,
 	NarratorMsg,
@@ -60,6 +61,14 @@ import {
 	clearReflectionProgress,
 	setReflectionProgress,
 } from "./reflection-progress-store";
+
+/**
+ * 进度样本最多保留多少条。
+ *
+ * 判阶段只看最近几步（见 `PHASE_WINDOW`），这里留一点余量即可；上限存在的意义
+ * 是长轮不至于无限增长 —— 一轮几百次工具调用时，旧样本对新判断毫无价值。
+ */
+const PROGRESS_SAMPLE_CAP = 32;
 
 /**
  * Message-layer events owned by the message-list subscription, not the panel.
@@ -245,6 +254,11 @@ export interface UseNarratorPanelWSReturn {
 	 */
 	reconcileBufferedMessages: () => void;
 	substatus: string[];
+	/**
+	 * 读本轮已发生的工具调用快照（用于状态栏的「当前在干什么」）。返回副本，
+	 * 调用方可以安全持有；每次调用都反映最新状态，不需要在外面存 state。
+	 */
+	readProgressToolSamples: () => ProgressToolSample[];
 	contextSnapshot: ContextUsageSnapshot | null;
 	contextPercent: number | null;
 	setContextPercent: React.Dispatch<React.SetStateAction<number | null>>;
@@ -386,6 +400,37 @@ export function useNarratorPanelWS(opts: UseNarratorPanelWSOptions): UseNarrator
 	// biome-ignore lint/correctness/useExhaustiveDependencies: identity changes retire the scope.
 	const readScope = useMemo(() => createNarratorPanelReadScope(), [panelScope]);
 	const connectionReconcileRef = useRef<PanelConnectionState | null>(null);
+	/**
+	 * 本轮已发生的工具调用（最多留 `PROGRESS_SAMPLE_CAP` 条）。
+	 *
+	 * 用 ref 而不是 state：它每次工具调用都会追加，但不该引发整棵面板重渲染 ——
+	 * 进度短语只在状态栏自己节流刷新时读取。切换叙述者时按 `panelScope` 清空。
+	 */
+	const progressSamplesRef = useRef<{ scope: string; samples: ProgressToolSample[] }>({
+		scope: panelScope,
+		samples: [],
+	});
+	if (progressSamplesRef.current.scope !== panelScope) {
+		progressSamplesRef.current = { scope: panelScope, samples: [] };
+	}
+	const pushProgressToolSample = useCallback((sample: ProgressToolSample) => {
+		const entry = progressSamplesRef.current;
+		entry.samples.push(sample);
+		// 只保留最近若干条：判断"现在在干什么"永远用不到更早的。
+		if (entry.samples.length > PROGRESS_SAMPLE_CAP) {
+			entry.samples.splice(0, entry.samples.length - PROGRESS_SAMPLE_CAP);
+		}
+	}, []);
+	/**
+	 * 当前这一轮的工具样本快照。
+	 *
+	 * 刻意不做成 state：调用方（状态栏）按自己的节奏（1s 计时器）读，读到的就是
+	 * 最新值；把每次工具调用变成一次重渲染，等于让整棵面板为一行字抖动。
+	 */
+	const readProgressToolSamples = useCallback(
+		() => progressSamplesRef.current.samples.slice(),
+		[],
+	);
 	const lastStatusRef = useRef({ scope: panelScope, status: narratorStatus });
 	if (lastStatusRef.current.scope !== panelScope)
 		lastStatusRef.current = { scope: panelScope, status: narratorStatus };
@@ -1028,8 +1073,23 @@ export function useNarratorPanelWS(opts: UseNarratorPanelWSOptions): UseNarrator
 					clearRetryIfActive();
 				}
 			},
-			onToolStarted: () => {
+			onToolStarted: (
+				_toolUseId,
+				toolName,
+				_streamStartedAt,
+				_streamCompletedAt,
+				input,
+				_parentToolUseId,
+				meta,
+			) => {
 				clearRetryIfActive();
+				// 记录本轮已发生的工具调用，供状态栏的「当前在干什么」做阶段小结。
+				// 只留工具名和输入：这两项够推出阶段与对象，且不随工具结果变化 ——
+				// 进度短语不该在工具跑完时就翻转。
+				// 子代理的工具不算本会话的动作：它只是在等一个子任务。
+				if (!meta?.subagentNarratorId) {
+					pushProgressToolSample({ toolName, input });
+				}
 			},
 			onMessagesDeleted: () => {
 				dispatchStatus({ type: "patch", payload: { contextStale: true } });
@@ -1947,6 +2007,7 @@ export function useNarratorPanelWS(opts: UseNarratorPanelWSOptions): UseNarrator
 			unreadCount,
 			setUnreadCount,
 			viewers,
+			readProgressToolSamples,
 		}),
 		[
 			readScope,

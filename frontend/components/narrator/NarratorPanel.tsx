@@ -183,6 +183,7 @@ import { DropOverlay } from "./interaction/DropOverlay";
 import { isFastModeSubagent } from "./interaction/fast-mode-state";
 import { buildMobileToolbarActions } from "./interaction/mobile-toolbar-actions";
 import { returnFromModelTrace } from "./interaction/model-trace-return";
+import { describeTurnProgress } from "./interaction/turn-progress-phrase";
 import {
 	normalizeBooleanOverride,
 	normalizeDangerReflectionLevel,
@@ -1182,6 +1183,7 @@ function NarratorPanelBody({
 		activeCompactStart,
 		compactProgress,
 		compactFailure,
+		readProgressToolSamples,
 		retryInfo,
 		quotaWaitInfo,
 		paymentRequired,
@@ -1682,6 +1684,23 @@ function NarratorPanelBody({
 		const time = formatFullLocaleDateTime(turnStartedAt, i18n.language);
 		return time ? t("toolStartedAt", { time }) : null;
 	}, [turnStartedAt, i18n.language, t]);
+
+	/**
+	 * 「当前在干什么」的一句话。
+	 *
+	 * 完全本地推导（见 turn-progress-phrase），不调用模型、不增加 token：每一步
+	 * 都问一次摘要模型会把成本和延迟翻倍，而这里要的只是阶段级别的方向感。
+	 *
+	 * 重算时机跟 `turnElapsed` 同一节奏（`narratorUpdatedAt` 变化），因此不会
+	 * 每次工具调用都重渲染；只在工作指示器可见时才算，空闲时零开销。
+	 */
+	const progressPhrase = useMemo(() => {
+		if (!showWorkIndicator) return null;
+		const samples = readProgressToolSamples();
+		return describeTurnProgress(samples, t)?.text ?? null;
+		// `narratorUpdatedAt` 是这一轮进展变化的低抖动信号。
+		// biome-ignore lint/correctness/useExhaustiveDependencies: 见上
+	}, [showWorkIndicator, narratorUpdatedAt, turnStartedAt, readProgressToolSamples, t]);
 
 	const todosCtxValue = useMemo(
 		() => ({
@@ -3556,6 +3575,7 @@ function NarratorPanelBody({
 								color: workIndicatorColor,
 								plan: workIndicatorPlan,
 								statusBarDisplay,
+								progressPhrase,
 								isRetrying,
 								isCompacting,
 								currentSpecTask,

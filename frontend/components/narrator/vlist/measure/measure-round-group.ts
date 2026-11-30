@@ -25,6 +25,12 @@ export type RoundGroupData = {
 	title: string;
 	/** 折叠里的元素个数（零个时不该合成这个元素，见 round-group.ts）。 */
 	childCount: number;
+	/**
+	 * 这一轮的文件改动行数。与 `title` 分开传，因为它是**可选且有方向的**数据：
+	 * 缺失（没测量 / 只跑了 Bash / 老数据）时折叠头不显示这一段，而不是显示 +0 -0。
+	 * 见 `shared/pretext-layout/tool-detail.ts` 的 `resolveFileDiffStats`。
+	 */
+	diffStats?: { added: number; removed: number };
 };
 
 /** 折叠条的展开态（读者点开过）。 */

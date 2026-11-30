@@ -32,6 +32,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNarratorPanelVisible } from "../narrator-panel-visibility";
+import { CommunicationTimeline } from "./CommunicationTimeline";
 import styles from "./Topology.module.css";
 import {
 	type DropIntent,
@@ -87,7 +88,7 @@ export function CommunicationTopologyView({
 	onRetry: () => void;
 	onOpenNarrator?: (id: string) => void;
 }) {
-	const { t } = useTranslation("narrator");
+	const { t, i18n } = useTranslation("narrator");
 	const { ref: panelRef, width } = useElementSize();
 	const { ref: viewportRef, height: viewportHeight } = useElementSize();
 	const panelId = useId();
@@ -507,6 +508,17 @@ export function CommunicationTopologyView({
 						>
 							{t("communicationDisconnect")}
 						</Button>
+						{/* 这两方之间的往来消息，按时间合并成一条流（只读）。
+						    放在详情区而不是新页面：读者选中一对 peer 时想看的正是"他们聊了什么"。 */}
+						<div style={{ marginTop: 16 }}>
+							<CommunicationTimeline
+								narratorId={selectedPeer.endpointLo}
+								peerId={selectedPeer.endpointHi}
+								narratorName={name(selectedPeer.endpointLo)}
+								peerName={name(selectedPeer.endpointHi)}
+								language={i18n.language}
+							/>
+						</div>
 					</>
 				) : null}
 				<p className={styles.explanation}>{t("communicationNoGrant")}</p>

@@ -2,8 +2,13 @@ import { COMMUNICATION_LIMITS } from "@shared/narrator-communication";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { AppError, ValidationError } from "../lib/errors";
+import {
+	PAIR_TIMELINE_MAX,
+	readPairTimeline,
+} from "../services/conversation-pair";
 import { mutateCommunication } from "../services/narrator-communication/service";
 import { searchCommunicationCandidates } from "../services/search/communication-candidates";
+import { narratorService } from "../services/narrator-service";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const version = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -18,6 +23,11 @@ const querySchema = z.strictObject({
 	limit: z.coerce.number().int().min(1).max(COMMUNICATION_LIMITS.searchMaxLimit).optional(),
 	targetId: id.optional(),
 	purpose: z.literal("manual-connect").optional(),
+});
+/** 互聊时间线的查询参数。`since` 用于增量刷新，`limit` 上限由服务端再夹一次。 */
+const timelineQuerySchema = z.strictObject({
+	since: z.string().max(64).optional(),
+	limit: z.coerce.number().int().min(1).max(PAIR_TIMELINE_MAX).optional(),
 });
 const searches = new Map<string, { at: number; count: number }>();
 function admitSearch(userId: string): void {
@@ -65,10 +75,33 @@ async function readCommunicationBody(c: Context): Promise<unknown> {
 	}
 }
 /** Mount AFTER the existing narrator authentication and PostgreSQL surface guard. */
+export interface NarratorCommunicationRoutesDeps {
+	search: typeof searchCommunicationCandidates;
+	mutate: typeof mutateCommunication;
+	timeline: typeof readPairTimeline;
+	assertReadable: (
+		narratorId: string,
+		acl: { userId: string; isAdmin: boolean },
+	) => Promise<void>;
+}
+
 export function registerNarratorCommunicationRoutes(
 	app: Hono,
-	dependencies = { search: searchCommunicationCandidates, mutate: mutateCommunication },
+	overrides: Partial<NarratorCommunicationRoutesDeps> = {},
 ): void {
+	const dependencies: NarratorCommunicationRoutesDeps = {
+		search: searchCommunicationCandidates,
+		mutate: mutateCommunication,
+		timeline: readPairTimeline,
+		/**
+		 * 会话语权校验。走 `narratorService.getById` 的 ACL 参数而不是自己重算：
+		 * 可见性/受众规则只应有一份实现，这里再写一遍必然会与主路径漂移。
+		 */
+		assertReadable: async (narratorId, acl) => {
+			await narratorService.getById(narratorId, acl, { signal: undefined });
+		},
+		...overrides,
+	};
 	app.get("/:id/communication/candidates", async (c) => {
 		const source = id.safeParse(c.req.param("id"));
 		const query = querySchema.safeParse(c.req.query());
@@ -102,6 +135,36 @@ export function registerNarratorCommunicationRoutes(
 				{ userId: user.sub, isAdmin: user.role === "admin" },
 				mutation.data,
 			),
+		);
+	});
+	/**
+	 * 两个叙述者之间的往来时间线（互聊合并视图）。
+	 *
+	 * 只读投影：读 `narrator_buffered_messages` 里双方互发的 `agent_message`，
+	 * 按时间合并。权限沿用会话读权限——能读 `:id` 且能读 `peerId` 才能看两者之间的
+	 * 对话，避免借这个接口看到本无权访问的会话内容。
+	 */
+	app.get("/:id/communication/timeline/:peerId", async (c) => {
+		const source = id.safeParse(c.req.param("id"));
+		const peer = id.safeParse(c.req.param("peerId"));
+		const query = timelineQuerySchema.safeParse(c.req.query());
+		if (!source.success || !peer.success || !query.success)
+			throw new ValidationError("Invalid communication timeline query");
+		if (source.data === peer.data) throw new ValidationError("A timeline needs two narrators");
+		const user = c.get("user");
+		const acl = { userId: user.sub, isAdmin: user.role === "admin" };
+		// 两端都要能读：只校验一端会让这个接口成为越权读另一会话的通道。
+		await Promise.all([
+			dependencies.assertReadable(source.data, acl),
+			dependencies.assertReadable(peer.data, acl),
+		]);
+		return c.json(
+			await dependencies.timeline({
+				firstNarratorId: source.data,
+				secondNarratorId: peer.data,
+				...(query.data.since !== undefined && { since: query.data.since }),
+				...(query.data.limit !== undefined && { limit: query.data.limit }),
+			}),
 		);
 	});
 }
