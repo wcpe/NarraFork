@@ -112,7 +112,7 @@ beforeEach(() => {
 	options = {
 		scope,
 		tabs: [tab("a"), tab("b"), tab("c")],
-		folderOptions: { displayOf: () => "expanded" },
+		folderOptions: { displayOf: () => "expanded", defaultPreview: 3 },
 		containerRef: { current: list },
 		qc: new QueryClient(),
 		onError: () => {},

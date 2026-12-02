@@ -62,7 +62,7 @@ function Sidebar() {
 	const drag = useRecentTabsDrag({
 		scope,
 		tabs,
-		folderOptions: { displayOf: () => "expanded" },
+		folderOptions: { displayOf: () => "expanded", defaultPreview: 3 },
 		containerRef,
 		qc: query,
 		onError: () => {

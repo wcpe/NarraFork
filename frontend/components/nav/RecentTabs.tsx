@@ -27,6 +27,7 @@ import {
 import { notifications } from "@mantine/notifications";
 import { canJoinFolder } from "@shared/recent-tab-layout";
 import {
+	RECENT_TAB_FOLDER_DEFAULT_PREVIEW,
 	RECENT_TABS_LIVE_LIMIT,
 	type RecentTabsDelta as RecentTabsDeltaFrame,
 } from "@shared/recent-tabs";
@@ -35,6 +36,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFolderDisplay } from "../../hooks/useFolderDisplay";
+import type { FolderDisplay } from "../../hooks/recent-tab-folders";
 import { useModelGrouping } from "../../hooks/useModelGrouping";
 import type { NarratorListWSEvent } from "../../hooks/useNarratorWS";
 import { useFsRevealCapability } from "../../hooks/usePlatform";
@@ -692,23 +694,23 @@ function ScopedRecentTabList({
 		() => ({
 			displayOf: (folderId) => folderDisplays[folderId],
 			defaultPreview: RECENT_TAB_FOLDER_DEFAULT_PREVIEW,
-			isForcedVisible: (member) => isTabActive(member, pathname),
+			isForcedVisible: (member) => isTabActive(member, pathname, tabs),
 			groupByModel: modelGrouping,
 		}),
-		[folderDisplays, pathname, modelGrouping],
+		[folderDisplays, pathname, modelGrouping, tabs],
 	);
 	const effectiveFolderOptions = useMemo<FolderViewOptions>(
 		() =>
 			previewDrag
 				? {
 						...folderOptions,
-						displayOf: (folderId) =>
+						displayOf: (folderId: string): FolderDisplay | undefined =>
 							folderId === previewDrag.folderId ? "preview" : folderOptions.displayOf(folderId),
-						previewCountOf: (folderId) =>
+						previewCountOf: (folderId: string): number | undefined =>
 							folderId === previewDrag.folderId ? previewDrag.count : undefined,
 						// While resizing, the resized folder shows exactly N so the user sees what
 						// will be saved; other folders keep showing the open page.
-						isForcedVisible: (member) =>
+						isForcedVisible: (member: RecentTab): boolean =>
 							member.folderId !== previewDrag.folderId && !!folderOptions.isForcedVisible?.(member),
 					}
 				: folderOptions,

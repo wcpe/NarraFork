@@ -9,7 +9,8 @@ import { RECENT_TAB_FOLDER_TITLE_MAX_CHARS } from "@shared/recent-tabs";
 import type { RecentTab } from "./recent-tabs-utils";
 
 /** How a sidebar folder is shown: header only, or header and every member. */
-export type FolderDisplay = "collapsed" | "expanded";
+/** How a sidebar folder is shown: header only, header + first N members, or everything. */
+export type FolderDisplay = "collapsed" | "preview" | "expanded";
 
 // ── Rendering units ──────────────────────────────────────────────────────────
 

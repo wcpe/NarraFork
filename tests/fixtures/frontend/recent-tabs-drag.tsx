@@ -26,7 +26,7 @@ import {
 } from "../../../frontend/lib/recent-tabs-owner";
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const folderOptions: FolderViewOptions = { displayOf: () => "expanded" };
+const folderOptions: FolderViewOptions = { displayOf: () => "expanded", defaultPreview: 3 };
 confirmAuthUser(setToken("fixture-auth"), "fixture-user");
 const scope = (() => {
 	const current = getRecentTabsScope();

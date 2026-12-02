@@ -17,8 +17,15 @@ function folder(id: string, overrides: Partial<RecentTab> = {}): RecentTab {
 	return tab(id, { type: "folder", ...overrides });
 }
 
-function options(displays: Record<string, FolderDisplay> = {}): FolderViewOptions {
-	return { displayOf: (id) => displays[id] };
+function options(
+	displays: Record<string, FolderDisplay> = {},
+	forced: string[] = [],
+): FolderViewOptions {
+	return {
+		displayOf: (id) => displays[id],
+		defaultPreview: 2,
+		isForcedVisible: (member) => forced.includes(member.id),
+	};
 }
 
 const keys = (tabs: RecentTab[]) =>
