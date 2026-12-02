@@ -367,6 +367,8 @@ export const miscApi = {
 				files: string[];
 				disabled: boolean;
 				canUpdateFromUrl?: boolean;
+				/** 插件提供时才有：来源插件的稳定 id。 */
+				sourcePluginId?: string | null;
 			}>
 		>("/skills/global"),
 	getGlobalSkill: (name: string) =>
@@ -534,11 +536,13 @@ export const miscApi = {
 					behavior: string;
 					enabled?: boolean;
 				}>;
-				status: string;
-				error?: string;
-				tools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
-			}>;
-		}>("/mcp/servers"),
+			status: string;
+			error?: string;
+			tools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+			/** 插件提供时才有：来源插件的稳定 id。 */
+			sourcePluginId?: string | null;
+		}>;
+	}>("/mcp/servers"),
 	mcpCreateServer: (data: Record<string, unknown>) =>
 		request<Record<string, unknown>>("/mcp/servers", {
 			method: "POST",

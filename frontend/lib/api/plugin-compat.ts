@@ -77,7 +77,29 @@ export interface AttachedForeignPlugin {
 	enabled: boolean;
 }
 
+/** 自动发现到的外置插件候选（宿主默认安装位置扫描结果）。 */
+export interface DiscoveredForeignPlugin {
+	/** 插件包根目录绝对路径（接入时直接用）。 */
+	path: string;
+	flavor: ForeignHostFlavor;
+	name: string;
+	version: string;
+	description?: string;
+	/** 该目录是否通过了适配器识别。 */
+	compatible: boolean;
+	/** 已接入时的稳定 id，未接入为 null。 */
+	attachedPluginId: string | null;
+	/** 已接入时的启停状态；未接入为 null。 */
+	enabled: boolean | null;
+	/** 贡献点数量概览（未识别时全 0）。 */
+	counts: { skills: number; hooks: number; mcpServers: number; prompts: number; agents: number };
+}
+
 export const pluginCompatApi = {
+	/** 自动扫描 Claude Code / Codex 默认安装位置，返回全部候选。 */
+	listDiscovered: () =>
+		request<{ plugins: DiscoveredForeignPlugin[] }>("/plugin-compat/discovered"),
+
 	/** 判断一个目录是否是可适配的外置插件。 */
 	scan: (path: string) =>
 		request<

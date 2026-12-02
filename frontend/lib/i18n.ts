@@ -34,7 +34,6 @@ export const namespaces = [
 	"outline",
 	"scheduledTasks",
 	"plugins",
-	"pluginCompat",
 	"chat",
 	"publicShare",
 	"remote",
@@ -124,11 +123,10 @@ export function getNamespacesForPath(pathname: string): Namespace[] {
 				"terminal",
 				"git",
 				"chat",
-				"knowledge",
-				"outline",
-				"plugins",
-				"pluginCompat",
-			];
+			"knowledge",
+			"outline",
+			"plugins",
+		];
 		}
 		return ["common", "errors"];
 	}
@@ -183,17 +181,6 @@ function getRouteNamespaces(path: string): Namespace[] {
 	}
 	if (path === "/settings/plugins" || path.startsWith("/settings/plugins/")) {
 		return ["common", "nav", "settings", "plugins"];
-	}
-	// 外置插件兼容页与三类能力页共用一套文案。
-	if (path.startsWith("/settings/plugin-compat")) {
-		return ["common", "nav", "settings", "pluginCompat"];
-	}
-	if (
-		path === "/settings/hooks" ||
-		path === "/settings/mcp" ||
-		path === "/settings/skills"
-	) {
-		return ["common", "nav", "settings", "pluginCompat"];
 	}
 	if (path === "/settings" || path.startsWith("/settings/")) {
 		return ["common", "nav", "settings"];

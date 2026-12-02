@@ -899,6 +899,9 @@ export interface HookApiRecord {
 	timeout: number;
 	enabled: boolean;
 	sortOrder: number;
+	/** 插件提供时才有：来源插件的稳定 id（形如 compat.<name>）。 */
+	sourcePluginId?: string | null;
+	sourcePluginVersion?: string | null;
 	createdAt: string;
 	updatedAt: string;
 }

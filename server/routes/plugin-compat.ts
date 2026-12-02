@@ -14,6 +14,7 @@ import { NotFoundError, ValidationError } from "../lib/errors";
 import { logger } from "../lib/logger";
 import { requireAdmin } from "../middleware/auth";
 import {
+	clearForeignPluginCache,
 	readForeignPlugin,
 	type ForeignPluginManifest,
 } from "../services/plugin-foreign-adapter";
@@ -29,6 +30,7 @@ import {
 	unregisterAttachedPlugin,
 } from "../services/plugin-foreign-registry";
 import { removeForeignMcpServers, syncForeignMcpServers } from "../services/plugin-foreign-runtime";
+import { discoverForeignPlugins } from "../services/plugin-foreign-discovery";
 
 export const pluginCompatRoutes = new Hono();
 
@@ -47,6 +49,8 @@ pluginCompatRoutes.post("/scan", async (c) => {
 	const path = parsed.data.path;
 	if (!existsSync(path)) throw new NotFoundError("Directory", path);
 
+	// 用户点"扫描"就是要看磁盘现状，所以先放弃缓存再读，避免版本刚变时看到旧结果。
+	clearForeignPluginCache();
 	const manifest = readForeignPlugin(path);
 	if (!manifest)
 		return c.json({ compatible: false, reason: "未找到 .claude-plugin / .codex-plugin / .devin-plugin 清单" });
@@ -64,7 +68,6 @@ pluginCompatRoutes.post("/attach", async (c) => {
 
 	const manifest = readForeignPlugin(parsed.data.path);
 	if (!manifest) throw new ValidationError("Directory is not a recognizable plugin");
-
 	const sync = await syncForeignPluginHooks(parsed.data.pluginId, parsed.data.path);
 	// 同时把 MCP 声明合并进设置，并登记插件，供技能列表标注来源与重新同步。
 	const mcpCount = await syncForeignMcpServers(parsed.data.pluginId, parsed.data.path);
@@ -184,6 +187,17 @@ pluginCompatRoutes.post("/enabled", async (c) => {
 /** 已接入的外置插件列表（页面刷新时用）。 */
 pluginCompatRoutes.get("/attached", async (c) => {
 	const plugins = await listAttachedPlugins();
+	return c.json({ plugins });
+});
+
+/**
+ * 自动发现：扫描 Claude Code / Codex 的默认插件安装位置。
+ *
+ * 不需要请求体；结果按宿主目录去重，并交叉标注接入状态，
+ * 让界面能把"装了但没接入"的插件直接列出来一键接入。
+ */
+pluginCompatRoutes.get("/discovered", async (c) => {
+	const plugins = await discoverForeignPlugins();
 	return c.json({ plugins });
 });
 

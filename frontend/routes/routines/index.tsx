@@ -54,6 +54,7 @@ import {
 	textareaOptimizeControlsWidth,
 } from "../../components/narrator/composer/TextareaOptimizeControls";
 import { ProjectSkillsManager } from "../../components/project/ProjectSkillsManager";
+import { ForeignPluginsTab } from "./foreign-plugins-tab";
 import { SkillLinkModal } from "../../components/project/SkillLinkModal";
 import { useCurrentUser } from "../../hooks/useAuth";
 import {
@@ -186,6 +187,8 @@ interface SkillSummary {
 	files: string[];
 	disabled?: boolean;
 	canUpdateFromUrl?: boolean;
+	/** 插件提供时才有：来源插件的稳定 id。 */
+	sourcePluginId?: string | null;
 }
 
 // === Main Page ===
@@ -217,8 +220,9 @@ function RoutinesPage() {
 					<Tabs.Tab value="default-system-prompt">{t("tabDefaultSystemPrompt")}</Tabs.Tab>
 					<Tabs.Tab value="prompt-library">{t("tabPromptLibrary")}</Tabs.Tab>
 					<Tabs.Tab value="mcp-tools">{t("tabMcpTools")}</Tabs.Tab>
-					<Tabs.Tab value="hooks">{t("tabHooks")}</Tabs.Tab>
-				</Tabs.List>
+				<Tabs.Tab value="hooks">{t("tabHooks")}</Tabs.Tab>
+				<Tabs.Tab value="foreign-plugins">{t("tabForeignPlugins")}</Tabs.Tab>
+			</Tabs.List>
 
 				<Tabs.Panel value="commands">
 					<CommandsTab />
@@ -250,10 +254,13 @@ function RoutinesPage() {
 				<Tabs.Panel value="mcp-tools">
 					<McpToolsTab />
 				</Tabs.Panel>
-				<Tabs.Panel value="hooks">
-					<HooksTab />
-				</Tabs.Panel>
-			</Tabs>
+			<Tabs.Panel value="hooks">
+				<HooksTab />
+			</Tabs.Panel>
+			<Tabs.Panel value="foreign-plugins">
+				<ForeignPluginsTab />
+			</Tabs.Panel>
+		</Tabs>
 		</Container>
 	);
 }
@@ -682,11 +689,18 @@ function HooksTab() {
 										{hook.matcher}
 									</Badge>
 								)}
-								{!hook.enabled && (
-									<Badge size="xs" variant="outline" color="gray">
-										disabled
-									</Badge>
-								)}
+							{hook.sourcePluginId && (
+								<Badge size="xs" variant="light" color="grape" title={hook.sourcePluginId}>
+									{t("foreignPlugins.providedBy", {
+										name: hook.sourcePluginId.replace(/^compat\./, ""),
+									})}
+								</Badge>
+							)}
+							{!hook.enabled && (
+								<Badge size="xs" variant="outline" color="gray">
+									disabled
+								</Badge>
+							)}
 							</Group>
 							<Text size="xs" c="dimmed" truncate="end" mt={4}>
 								{hook.type === "command" ? hook.command : hook.url}
@@ -1173,14 +1187,21 @@ function GlobalSkillsTab() {
 									<Text size="sm" fw={600}>
 										{skill.name}
 									</Text>
-									<Badge size="xs" variant="light" color={getSourceColor(source)}>
-										{source}
+								<Badge size="xs" variant="light" color={getSourceColor(source)}>
+									{source}
+								</Badge>
+								{skill.sourcePluginId && (
+									<Badge size="xs" variant="light" color="grape" title={skill.sourcePluginId}>
+										{t("foreignPlugins.providedBy", {
+											name: skill.sourcePluginId.replace(/^compat\./, ""),
+										})}
 									</Badge>
-									{isDisabled && (
-										<Badge size="xs" variant="outline" color="gray">
-											{t("skillDisabled")}
-										</Badge>
-									)}
+								)}
+								{isDisabled && (
+									<Badge size="xs" variant="outline" color="gray">
+										{t("skillDisabled")}
+									</Badge>
+								)}
 								</Group>
 								<Text size="xs" c="dimmed" truncate="end">
 									{formatRoutineTextPreview(skill.description, MAX_ROUTINE_LIST_TEXT_PREVIEW_CHARS)}
@@ -2488,9 +2509,16 @@ function McpToolsTab() {
 									<Badge size="xs" variant="light" color={statusColor(server.status)}>
 										{t(mcpStatusLabelKey(server.status))}
 									</Badge>
-									<Badge size="xs" variant="outline">
-										{server.transport}
+								<Badge size="xs" variant="outline">
+									{server.transport}
+								</Badge>
+								{server.sourcePluginId && (
+									<Badge size="xs" variant="light" color="grape" title={server.sourcePluginId}>
+										{t("foreignPlugins.providedBy", {
+											name: server.sourcePluginId.replace(/^compat\./, ""),
+										})}
 									</Badge>
+								)}
 									{server.auth?.authorized ? (
 										<Badge size="xs" variant="light" color="teal">
 											{t("mcpOAuthAuthorized")}

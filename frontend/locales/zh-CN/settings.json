@@ -2494,10 +2494,7 @@
 	"storageDatabaseBlockedReasonWithItem": "{{reason}}：{{name}}",
 	"runtimeSection": "运行资源",
 	"pluginsSection": "插件",
-	"pluginCompatSection": "插件兼容",
-	"hooksSection": "钩子",
-	"mcpSection": "MCP 服务",
-	"skillsSection": "技能",
+
 	"runtimeScan": "扫描",
 	"runtimeRescan": "重新扫描",
 	"runtimeScanning": "扫描中...",

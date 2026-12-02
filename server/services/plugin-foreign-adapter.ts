@@ -232,8 +232,10 @@ function normalizeMcpServers(
 
 /**
  * 识别并归一化一个外置插件目录。找不到任何宿主清单时返回 null。
+ *
+ * 这是无缓存的实际读取；对外统一走 {@link readForeignPlugin}。
  */
-export function readForeignPlugin(packageRoot: string): ForeignPluginManifest | null {
+function readForeignPluginUncached(packageRoot: string): ForeignPluginManifest | null {
 	const root = resolve(packageRoot);
 	const diagnostics: string[] = [];
 
@@ -348,4 +350,74 @@ export function readForeignPlugin(packageRoot: string): ForeignPluginManifest | 
 		contributions,
 		diagnostics,
 	};
+}
+// ---------------------------------------------------------------------------
+// 读取缓存
+// ---------------------------------------------------------------------------
+
+/**
+ * 清单读取缓存。
+ *
+ * 为什么需要：`readForeignPlugin` 全程同步 IO（exists/stat/readdir/readFile），
+ * 单个插件实测约 34ms，而调用方在**请求路径**上（斜杠菜单、技能列表、发现列表），
+ * 每开一次菜单就把已接入插件全部重读一遍。几十毫秒一次的同步 IO 会直接堵住事件循环。
+ *
+ * 失效策略用"目录指纹"而不是时间：插件升级、被删、被换成另一个版本，
+ * 都存在 mtime/ctime/ino 的变化，而单纯的固定 TTL 会让"刚装上就打开页面"看到旧结果。
+ * 指纹本身只是一次 stat，比重新解析整棵目录便宜得多。
+ */
+interface CacheEntry {
+	fingerprint: string;
+	manifest: ForeignPluginManifest | null;
+}
+
+const manifestCache = new Map<string, CacheEntry>();
+
+/**
+ * 目录指纹：路径 + 目录自身 + 会被读取的关键子项。
+ *
+ * 只 stat 根目录是不够的——改写 `.claude-plugin/plugin.json`（版本升级的典型形态）
+ * 不会改变**父目录**的 mtime，缓存就会一直返回旧版本。因此把清单文件与贡献点
+ * 目录也纳入指纹：它们变一次就重读一次，代价仍是几次 stat。
+ */
+function fingerprintOf(root: string): string {
+	const parts: string[] = [root];
+	const track = (target: string) => {
+		try {
+			const stat = statSync(target);
+			parts.push(`${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`);
+		} catch {
+			parts.push("missing");
+		}
+	};
+	// 根目录本身：新增/删除顶层目录（如刚装上 skills/）会改变它。
+	track(root);
+	for (const host of HOST_DIRS) {
+		// 清单文件与它所在的宿主目录都要跟：改写文件不改父目录 mtime。
+		track(join(root, host.dir, "plugin.json"));
+		track(join(root, host.dir));
+	}
+	for (const dir of ["skills", "hooks", "mcp", "commands", "agents"]) track(join(root, dir));
+	return parts.join("\u0000");
+}
+
+/**
+ * 带缓存的清单读取。
+ *
+ * 返回的对象是**共享引用**：调用方只读它构造响应，不得就地修改。
+ */
+export function readForeignPlugin(packageRoot: string): ForeignPluginManifest | null {
+	const root = resolve(packageRoot);
+	const fingerprint = fingerprintOf(root);
+	const cached = manifestCache.get(root);
+	if (cached && cached.fingerprint === fingerprint) return cached.manifest;
+
+	const manifest = readForeignPluginUncached(root);
+	manifestCache.set(root, { fingerprint, manifest });
+	return manifest;
+}
+
+/** 清空缓存（插件接入/断开后调用，避免拿到旧诊断信息）。 */
+export function clearForeignPluginCache(): void {
+	manifestCache.clear();
 }

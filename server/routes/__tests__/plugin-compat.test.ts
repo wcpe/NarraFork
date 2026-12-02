@@ -85,4 +85,14 @@ describe("plugin-compat 路由", () => {
 		expect(detach.status).toBe(200);
 		expect((detach.json as { removed: number }).removed).toBe(sync.created);
 	});
+
+	test("discovered 返回插件数组（测试 HOME 隔离，通常为空）", async () => {
+		// 测试进程的 HOME 被 preload 隔离，里面不会有 .claude/.codex 插件目录；
+		// 这里验证的是路由接线：GET /discovered → 200 + { plugins: [...] }。
+		// 扫描逻辑本身的覆盖在 plugin-foreign-discovery.test.ts。
+		const response = await pluginCompatRoutes.fetch(new Request("http://localhost/discovered"));
+		expect(response.status).toBe(200);
+		const json = (await response.json()) as { plugins: unknown[] };
+		expect(Array.isArray(json.plugins)).toBe(true);
+	});
 });

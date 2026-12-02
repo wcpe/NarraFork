@@ -442,8 +442,9 @@ async function executeHttpHook(
 			...(proxy ? { proxy } : {}),
 		});
 
-		clearTimeout(timer);
-
+		// 这里不能清定时器：响应头到达不等于响应结束。一个只发头、不结束 body 的
+		// webhook 会让下面的 text() 永久挂起——而 hook 是护栏路径，挂住就等于会话卡死。
+		// 超时统一由 finally 释放，读取 body 全程仍在 abort 信号的保护下。
 		const text = await response.text();
 		let body: Record<string, unknown> = {};
 		try {
@@ -468,10 +469,12 @@ async function executeHttpHook(
 
 		return { outcome: "success", output: text.slice(0, 2000) };
 	} catch (err) {
-		clearTimeout(timer);
 		return {
 			outcome: "error",
 			reason: err instanceof Error ? err.message : String(err),
 		};
+	} finally {
+		// 唯一释放点：成功、失败、body 读取卡住被 abort，都会走到这里。
+		clearTimeout(timer);
 	}
 }

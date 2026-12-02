@@ -2494,10 +2494,7 @@
 	"storageDatabaseBlockedReasonWithItem": "{{reason}}: {{name}}",
 	"runtimeSection": "Runtime Resources",
 	"pluginsSection": "Plugins",
-	"pluginCompatSection": "Plugin compatibility",
-	"hooksSection": "Hooks",
-	"mcpSection": "MCP servers",
-	"skillsSection": "Skills",
+
 	"runtimeScan": "Scan",
 	"runtimeRescan": "Rescan",
 	"runtimeScanning": "Scanning...",
