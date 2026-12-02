@@ -7,8 +7,10 @@ import { logger } from "../lib/logger";
 // The two remaining raw AppErrors below are deliberate: `INVALID_SCOPE` is a programming
 // error that never reaches a browser, and `INSUFFICIENT_SCOPE` is read by third-party
 // OAuth clients rather than rendered in the UI, so neither needs a localized wording.
+import { isAcpTokenAuthorized, readAcpToken } from "../lib/acp-local-token";
 import { isManagerTokenAuthorized, readManagerToken } from "../lib/manager-token";
 import { validateAccessToken } from "../lib/oauth-provider";
+import { resolveAcpPrincipal } from "../services/acp-principal";
 import { authSessionStore } from "../services/auth/store";
 
 /** OAuth grant metadata attached to requests authenticated by an access token. */
@@ -113,6 +115,26 @@ function hasErrorName(err: unknown, name: string): boolean {
 }
 
 /**
+ * ACP 桥进程的凭据检查。
+ *
+ * 条件与 `requireAdminOrManagerToken` 同一套：TCP 对端是回环地址，且 Bearer 等于
+ * 服务端生成的 ACP 令牌。任一条不成立就返回 null，让后续的常规鉴权继续判定——
+ * 这里绝不能抛错，否则一个普通的错误令牌会变成"本机凭据格式不对"的误导性报错。
+ */
+async function tryAcpPrincipal(c: Context, header: string): Promise<SessionPayload | null> {
+	const env = c.env as { peerIp?: string } | undefined;
+	if (
+		!isAcpTokenAuthorized({
+			peerIp: env?.peerIp,
+			authorization: header,
+			expectedToken: readAcpToken(),
+		})
+	)
+		return null;
+	return resolveAcpPrincipal();
+}
+
+/**
  * Authenticate once per request and return the explicit session/oauth principal.
  * Subsequent auth middleware in the same Hono chain reuses `c.get("auth")`
  * instead of re-verifying or replacing context state.
@@ -124,6 +146,15 @@ async function authenticateRequest(c: Context, forceFresh = false): Promise<Auth
 	const header = c.req.header("Authorization");
 	if (!header?.startsWith("Bearer ")) {
 		throw catalogError("AUTH_REQUIRED");
+	}
+
+	// 本机 ACP 桥进程：回环对端 + 专用令牌（见 lib/acp-local-token.ts）。
+	// 必须在会话令牌分支之前判断——ACP 令牌是随机串，不会被误认为会话令牌，
+	// 但把它放在这里能让"本机凭据"这条路径只有一个入口。
+	const acp = await tryAcpPrincipal(c, header);
+	if (acp) {
+		setAuthPrincipal(c, { type: "session", user: acp });
+		return { type: "session", user: acp };
 	}
 
 	const token = header.slice(7);

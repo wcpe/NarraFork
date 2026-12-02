@@ -16,6 +16,7 @@ import { createServerRequestDispatcher } from "./http-dispatcher";
 import { createServerRequestLifecycle } from "./http-request-lifecycle";
 import { sweepStagedAttachments } from "./lib/attachment-staging";
 import { startSessionCleanupTimer, stopSessionCleanupTimer } from "./lib/auth";
+import { ensureAcpToken } from "./lib/acp-local-token";
 import { createDatabaseReaderReadiness, databaseReadersAvailable } from "./lib/db-reader-readiness";
 import { createDatabaseReaderStartup } from "./lib/db-reader-startup";
 import {
@@ -785,6 +786,13 @@ function startServer(
 	tlsCfg: typeof settings.server.tls,
 	allowHostFallback = false,
 ) {
+	// ACP 桥进程的凭据必须在接受任何请求之前就绪：它由插件（编辑器）在首次连接时读取，
+	// 等请求来了再生成会晚一步。失败只记日志，不能因此拖住整个服务启动。
+	try {
+		ensureAcpToken();
+	} catch (error) {
+		logger.warn("Failed to prepare ACP bridge token", { error: String(error) });
+	}
 	const tls =
 		tlsCfg?.enabled && tlsCfg.certFile && tlsCfg.keyFile
 			? {

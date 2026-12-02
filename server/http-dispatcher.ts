@@ -11,6 +11,7 @@ import { db } from "./db";
 import { users } from "./db/schema";
 import { readQuery } from "./db/worker-read";
 import type { ServerRequestLifecycle } from "./http-request-lifecycle";
+import { isAcpTokenAuthorized, readAcpToken } from "./lib/acp-local-token";
 import { toDatabaseReadUnavailablePayload, toErrorPayload } from "./lib/app-error-response";
 import { verifyToken } from "./lib/auth";
 import { isTrustedProxyAddress, resolveClientIp } from "./lib/client-ip";
@@ -32,6 +33,7 @@ import {
 	getExternalWebSocketRolloutSettings,
 	isExternalWebSocketOriginAllowed,
 } from "./services/oauth-ws-ticket-service";
+import { resolveAcpPrincipal } from "./services/acp-principal";
 import { publicShareConnectionBudget } from "./services/public-narrator-share-connections";
 import {
 	type VerifiedPublicShare,
@@ -311,12 +313,26 @@ export function createServerRequestDispatcher(options: {
 				if (!token) {
 					return new Response("Authentication required", { status: 401 });
 				}
+				// 本机 ACP 桥进程：回环对端 + 专用令牌。桥进程没有浏览器会话，
+				// 而握手只能用 query 传凭据，所以这条分支必须在这里判定。
+				// 非回环对端即使拿到令牌也不放行，判定条件集中在 isAcpTokenAuthorized。
+				const acpUser = isAcpTokenAuthorized({
+					peerIp: server.requestIP(req)?.address,
+					authorization: `Bearer ${token}`,
+					expectedToken: readAcpToken(),
+				})
+					? await resolveAcpPrincipal()
+					: null;
 				let payload: Awaited<ReturnType<typeof verifyToken>>;
-				try {
-					payload = await verifyToken(token, { signal: req.signal });
-				} catch (error) {
-					if (!isCredentialFailure(error)) throw error;
-					return new Response("Invalid or expired token", { status: 401 });
+				if (acpUser) {
+					payload = { ...acpUser, sid: undefined, sessionStart: undefined };
+				} else {
+					try {
+						payload = await verifyToken(token, { signal: req.signal });
+					} catch (error) {
+						if (!isCredentialFailure(error)) throw error;
+						return new Response("Invalid or expired token", { status: 401 });
+					}
 				}
 
 				// Look up user info for presence tracking

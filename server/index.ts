@@ -20,6 +20,12 @@ if (process.argv[2] === "changelists") {
 	// Offline commands never initialize the application database, manager or HTTP service.
 	const { runGitChangelistCli } = await import("./services/git-changelist-cli");
 	process.exitCode = await runGitChangelistCli(process.argv);
+} else if (process.argv.includes("--acp")) {
+	// `--acp`：本进程只是编辑器的 agent 桥，不监听端口、不开库、不抢实例锁。
+	// 必须在 ./main 之前分流，否则会变成一个"第二个实例"。
+	const { parseAcpArgs, runAcpBridge } = await import("./cli/acp");
+	const options = parseAcpArgs(process.argv);
+	if (options) await runAcpBridge(options);
 } else if (parseRevealActivation(process.argv)) {
 	// `narrafork://` activation (Windows "reveal in Explorer"): a short-lived client of the running
 	// server, so it never touches settings, the database or the port. See lib/reveal-protocol.ts.
