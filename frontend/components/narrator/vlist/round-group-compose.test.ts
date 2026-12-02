@@ -92,9 +92,46 @@ describe("composeRoundGroups", () => {
 		expect(composeRoundGroups(items, baseOptions)).toBe(items as unknown as typeof items);
 	});
 
-	it("运行中的轮不折（无最终回复）", () => {
+	it("运行中的轮折成 live 限高窗口（无最终回复）", () => {
 		const items = [item(userBubble("u")), item(toolCall("t")), item(toolCall("t2"))];
-		expect(composeRoundGroups(items, baseOptions)).toBe(items as unknown as typeof items);
+		const out = composeRoundGroups(items, baseOptions);
+		expect(out.map((i) => i.spec.kind)).toEqual(["message-bubble", "round-group"]);
+		const data = out[1]!.spec.data as { mode?: string; childCount: number };
+		expect(data.mode).toBe("live");
+		// live 折的是轮首之后的全部过程元素 —— 没有最终回复可留在外面。
+		expect(data.childCount).toBe(2);
+	});
+
+	it("live 轮默认展开（opts.open=true），读者显式收起才关闭", () => {
+		const items = [item(userBubble("u")), item(toolCall("t")), item(toolCall("t2"))];
+		const openByDefault = composeRoundGroups(items, baseOptions);
+		expect((openByDefault[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(true);
+
+		const closed = composeRoundGroups(items, {
+			...baseOptions,
+			closedRoundKeys: new Set(["u"]),
+		});
+		expect((closed[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(false);
+	});
+
+	it("done 轮仍默认收起，显式预览才打开（不受 closedRoundKeys 影响）", () => {
+		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
+		const closedByDefault = composeRoundGroups(items, baseOptions);
+		expect((closedByDefault[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(false);
+
+		const preview = composeRoundGroups(items, {
+			...baseOptions,
+			previewRoundKeys: new Set(["u"]),
+		});
+		expect((preview[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(true);
+
+		// closedRoundKeys 是 live 的反向集合；done 路径不该被它意外关掉。
+		const stillPreview = composeRoundGroups(items, {
+			...baseOptions,
+			previewRoundKeys: new Set(["u"]),
+			closedRoundKeys: new Set(["u"]),
+		});
+		expect((stillPreview[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(true);
 	});
 
 	it("存在活跃元素时不折", () => {

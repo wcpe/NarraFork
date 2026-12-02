@@ -105,8 +105,13 @@ export interface BuildPretextDocumentLayoutOptions {
 		readDuration?: (headSpec: ElementSpec) => number | undefined;
 		/** 轮首 spec → 该轮 token 用量。同一来源；查不到则该轮不出 token 段。 */
 		readTokens?: (headSpec: ElementSpec) => number | undefined;
-		/** 拼折叠条标题（宿主负责本地化）。 */
-		buildTitle: (input: { durationMs: number | undefined; tokens: number | undefined }) => string;
+		/** 拼折叠条标题（宿主负责本地化）。进行中的轮会额外拿到阶段推导所需的元素。 */
+		buildTitle: (input: {
+			durationMs: number | undefined;
+			tokens: number | undefined;
+			mode: RoundFoldMode;
+			liveSpecs: readonly ElementSpec[];
+		}) => string;
 	};
 	labels?: Record<string, string>;
 	/**
@@ -626,8 +631,8 @@ export function buildPretextDocumentLayout(
 					readTime: options.roundFold.readTime,
 					readDuration: options.roundFold.readDuration,
 					readTokens: options.roundFold.readTokens,
-					buildTitle: ({ durationMs, tokens }) =>
-						options.roundFold?.buildTitle({ durationMs, tokens }) ?? "",
+					buildTitle: ({ durationMs, tokens, mode, liveSpecs }) =>
+						options.roundFold?.buildTitle({ durationMs, tokens, mode, liveSpecs }) ?? "",
 				}
 			: undefined,
 		measure,
@@ -636,7 +641,7 @@ export function buildPretextDocumentLayout(
 		// Frozen per build: the fold gates above already consumed this same id,
 		// so the adapter's per-card flag always agrees with the grouping.
 		resolveLatestSpecTasksToolUseId: () => latestSpecTasksToolUseId,
-		renderUnits: adapterUnits,
+		renderUnits: peerUnits,
 		resolveSource,
 	});
 	// Label specs with their activity group AFTER the manifest, so the retry
@@ -654,5 +659,5 @@ export function buildPretextDocumentLayout(
 			if (groupId) item.spec.morphGroupId = groupId;
 		}
 	}
-	return { ...built, renderUnits: adapterUnits };
+	return { ...built, renderUnits: peerUnits };
 }

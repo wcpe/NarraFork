@@ -219,6 +219,7 @@ import { useNugQuota } from "./model/use-nug-quota";
 import { NarratorInteractionArea } from "./NarratorInteractionArea";
 import { NarratorMessageListSkeleton } from "./NarratorMessageListSkeleton";
 import { NarratorPanelSkeleton } from "./NarratorPanelSkeleton";
+import { PeerConversationHost } from "./PeerConversationHost";
 import type { NarratorPanelProps } from "./narrator-panel-types";
 import { useNarratorPanelVisible } from "./narrator-panel-visibility";
 import { OutlineDrawerHost } from "./OutlineDrawerHost";
@@ -3362,13 +3363,16 @@ function NarratorPanelBody({
 													    Mantine padding, so this fallback, the list's own placeholder
 													    and the real rows are all the same width — otherwise the
 													    mount stepped through two different column widths. */}
-													<Suspense
-														fallback={
-															<Box style={narratorColumnPlaceholderStyle(narratorCenteredColumn)}>
-																<NarratorMessageListSkeleton />
-															</Box>
-														}
-													>
+												<Suspense
+													fallback={
+														<Box style={narratorColumnPlaceholderStyle(narratorCenteredColumn)}>
+															<NarratorMessageListSkeleton />
+														</Box>
+													}
+												>
+													{/* 互聊合流：与已连接 peer 的往来按时间插进这条时间轴。
+													    子代理不合流；无连接时宿主直接渲染子节点，列表不变。 */}
+													<PeerConversationHost narratorId={narratorId} enabled={!isSubagent}>
 														<PretextExactMessageList
 															ref={chunkListRef}
 															narratorId={narratorId}
@@ -3389,7 +3393,8 @@ function NarratorPanelBody({
 															highlightNeedle={highlightNeedle}
 															tailFooter={messageListTailFooter}
 														/>
-													</Suspense>
+													</PeerConversationHost>
+												</Suspense>
 												</RenderLodCtx.Provider>
 												<LodSwitchToast
 													lod={renderLod}

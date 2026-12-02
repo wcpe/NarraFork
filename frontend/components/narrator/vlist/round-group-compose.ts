@@ -18,7 +18,14 @@
 import type { MeasuredElement } from "@shared/pretext-layout/prepared-block";
 import type { ElementSpec } from "@shared/pretext-layout/segment-adapter";
 import { type RoundGroupData, roundGroupHeaderHeight } from "./measure/measure-round-group";
-import { planRoundFold, type RoundSegment, splitRoundSegments } from "./round-group";
+import {
+	LIVE_FOLD_MIN_ELEMENTS,
+	planLiveRoundFold,
+	planRoundFold,
+	type RoundFoldMode,
+	type RoundSegment,
+	splitRoundSegments,
+} from "./round-group";
 
 /** 一个已就绪的列表项（spec + 已测高度），与 manifest 的产物同形。 */
 export type ComposableItem = {
@@ -40,6 +47,13 @@ export type ComposeRoundGroupsOptions = {
 	expandedRoundKeys?: ReadonlySet<string>;
 	/** 已由读者点开做盒内预览的轮（按轮首 spec 的 key 记）。 */
 	previewRoundKeys?: ReadonlySet<string>;
+	/**
+	 * 读者**显式收起**的 live 轮（按轮首 spec 的 key 记）。
+	 *
+	 * live 轮默认展开为限高滚动框；只有读者点过收起才进这个集合。done 轮
+	 * 不使用它 —— 它们仍是「默认收起、点开预览」的两态，由 `previewRoundKeys` 驱动。
+	 */
+	closedRoundKeys?: ReadonlySet<string>;
 	/** 判定「这个元素还在跑」的谓词；不给则按「没有活跃元素」处理。 */
 	isLiveSpec?: (spec: ElementSpec) => boolean;
 	/** 读元素时间（用于算这一轮跑了多久）。 */
@@ -65,7 +79,24 @@ export type ComposeRoundGroupsOptions = {
 		durationMs: number | undefined;
 		tokens: number | undefined;
 		segment: RoundSegment;
+		/** 这一段是进行中的轮（限高窗口）还是已完成的轮。 */
+		mode: RoundFoldMode;
+		/**
+		 * 进行中轮的过程元素（供宿主推导当前阶段短语）。已完成轮传空数组。
+		 *
+		 * 传元素而不是已算好的字符串：阶段短语的推导是纯函数但要读 `toolName` /
+		 * `inputJson`，那属于 adapter 的产物形状；把它留在 `vlist/` 内推导，
+		 * 宿主只负责本地化。
+		 */
+		liveSpecs: readonly ElementSpec[];
 	}) => string;
+	/**
+	 * 进行中轮是否折进限高窗口。默认跟随 `enabled`。
+	 *
+	 * 与已完成轮共用一个开关（「折叠轮次」），因为它们回答的是同一个问题：
+	 * 想不想看这一轮的过程。分开两个开关只会让设置页更难解释。
+	 */
+	liveEnabled?: boolean;
 };
 
 /** 折叠条的稳定 key：以轮首元素的 key 派生，跨重排稳定。 */
@@ -95,6 +126,30 @@ export function formatRoundFoldTitle(
 	if (tokenText) parts.push(`${tokenText} token`);
 	if (parts.length === 0) return doneLabel;
 	return `${doneLabel} ${parts.join(" · ")}`;
+}
+
+/**
+ * 进行中轮的折叠头：`正在处理 17m 6s · 正在跑测试`。
+ *
+ * 与已完成轮的标题刻意不同构：那边报的是「花了多久 + 多少 token」（已结算的
+ * 成本），这边报的是「跑了多久 + 现在在干什么」。token 对进行中的轮没有意义
+ * （用量还没结算，中途的数字只会跳），所以这里只接时长与阶段短语。
+ *
+ * 阶段短语为空时（这一轮还没用工具，纯在思考）就只出时长，不编一句"正在工作"。
+ */
+export function buildLiveRoundTitle(
+	workingLabel: string,
+	durationMs: number | undefined,
+	phasePhrase: string | undefined,
+): string {
+	const hasDuration = typeof durationMs === "number" && durationMs > 0;
+	const phrase = phasePhrase?.trim();
+	if (!hasDuration && !phrase) return workingLabel;
+	// 只有时长时用空格（"正在处理 45s" 读起来像一句话）；有短语时用 ` · `
+	// 分隔三段，因为短语自己带语气，用空格连会和时长黏成一串数字。
+	if (!phrase) return `${workingLabel} ${formatSpan(durationMs as number)}`;
+	if (!hasDuration) return `${workingLabel} ${phrase}`;
+	return `${workingLabel} ${formatSpan(durationMs)} · ${phrase}`;
 }
 
 /** 紧凑时长：45s / 2m 14s / 1h 5m。只接受正数（调用方已保证）。 */
@@ -169,15 +224,34 @@ export function composeRoundGroups(
 	const specs = items.map((item) => item.spec);
 	const segments = splitRoundSegments(specs, { isSubagent: options.isSubagent });
 	// 先算出每一轮要折的区间（与 splitRoundSegments 一一对应）。
-	const plans: Array<{ segment: RoundSegment; foldFrom: number; foldTo: number }> = [];
+	const plans: Array<{
+		segment: RoundSegment;
+		foldFrom: number;
+		foldTo: number;
+		mode: RoundFoldMode;
+	}> = [];
 	for (const segment of segments) {
 		const headKey = specs[segment.startIndex]?.key;
-		const fold = planRoundFold(specs, segment, {
+		const expanded = headKey ? options.expandedRoundKeys?.has(headKey) : false;
+		// 已完成优先：有最终回复的轮走 done 路径，它折的是「过程」。
+		const done = planRoundFold(specs, segment, {
 			enabled: options.enabled,
-			expanded: headKey ? options.expandedRoundKeys?.has(headKey) : false,
+			expanded,
 			isLiveSpec: options.isLiveSpec,
 		});
-		if (fold) plans.push({ segment, ...fold });
+		if (done) {
+			plans.push({ segment, ...done, mode: "done" });
+			continue;
+		}
+		// 没有最终回复的轮不是「不折」，而是折法不同：关进限高窗口。
+		// 这一步是长轮不再把整屏推走的关键 —— 之前它对活跃轮直接放弃。
+		const live = planLiveRoundFold(specs, segment, {
+			enabled: options.liveEnabled ?? options.enabled,
+			expanded,
+			isLiveSpec: options.isLiveSpec,
+			minElements: LIVE_FOLD_MIN_ELEMENTS,
+		});
+		if (live) plans.push({ segment, ...live, mode: "live" });
 	}
 	if (plans.length === 0) return items;
 
@@ -194,7 +268,8 @@ export function composeRoundGroups(
 			cursor += 1;
 			continue;
 		}
-		// 折叠 [foldFrom, foldTo)：轮首（foldFrom-1）与最终回复（foldTo）留在外面。
+		// 折叠 [foldFrom, foldTo)：done 折「过程」（轮首与最终回复留在外面）；
+		// live 折「全部过程元素」，因为那一轮还没有最终回复可留。
 		const folded = items.slice(plan.foldFrom, plan.foldTo);
 		const head = specs[plan.segment.startIndex];
 		// 时长与 token：都先问后端索引（唯一可靠来源），查不到才退回按元素时间猜。
@@ -205,9 +280,17 @@ export function composeRoundGroups(
 		const headerHeight = roundGroupHeaderHeight();
 		const diffStats = sumRoundDiffStats(folded);
 		const data: RoundGroupData = {
-			title: options.buildTitle({ durationMs, tokens, segment: plan.segment }),
+			title: options.buildTitle({
+				durationMs,
+				tokens,
+				segment: plan.segment,
+				mode: plan.mode,
+				liveSpecs: plan.mode === "live" ? folded.map((entry) => entry.spec) : [],
+			}),
 			childCount: folded.length,
 			...(diffStats ? { diffStats } : {}),
+			/** 进行中的轮：渲染层据此切换到限高窗口形态（高度上界 + 不显示「提升为完整行」以外的收尾动作）。 */
+			mode: plan.mode,
 		};
 		out.push({
 			spec: {
@@ -232,7 +315,12 @@ export function composeRoundGroups(
 				// 这个元素 —— 那一轮的 `planRoundFold` 已经被 expandedRoundKeys 拒掉，
 				// 内容回到顶层正常行。
 				opts: {
-					open: options.previewRoundKeys?.has(head?.key ?? "") === true,
+					// live 轮默认展开（限高滚动框），读者显式收起才进关闭态；
+					// done 轮维持原有两态 —— 默认收起，点开预览。
+					open:
+						plan.mode === "live"
+							? options.closedRoundKeys?.has(head?.key ?? "") !== true
+							: options.previewRoundKeys?.has(head?.key ?? "") === true,
 				},
 			},
 			measured: {

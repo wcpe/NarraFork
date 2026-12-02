@@ -179,6 +179,9 @@ const entryOwners: Record<(typeof COMPILED_WORKER_ENTRIES)[number], readonly str
 	"services/narrator-prefix-snapshots-worker.ts": ["services/narrator-prefix-snapshots.ts"],
 	"services/revert-transaction-manifest-worker.ts": ["services/revert-transaction-worker.ts"],
 	"services/token-recalculation-worker.ts": ["services/token-recalculation-worker-client.ts"],
+	"services/plugin-scan-worker/plugin-scan-worker-entry.ts": [
+		"services/plugin-scan-worker/client.ts",
+	],
 };
 const evalOwners = [
 	{

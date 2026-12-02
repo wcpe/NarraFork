@@ -57,6 +57,7 @@ export const COMPILED_WORKER_ENTRIES = [
 	"services/narrator-prefix-snapshots-worker.ts",
 	"services/revert-transaction-manifest-worker.ts",
 	"services/token-recalculation-worker.ts",
+	"services/plugin-scan-worker/plugin-scan-worker-entry.ts",
 ] as const;
 
 export type CompiledWorkerEntry = (typeof COMPILED_WORKER_ENTRIES)[number];

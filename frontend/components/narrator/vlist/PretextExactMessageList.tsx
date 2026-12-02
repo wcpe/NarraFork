@@ -95,6 +95,7 @@ import type { NarratorMsg, PermissionCallbacks } from "../narrator-panel-types";
 import { useNarratorPanelVisible } from "../narrator-panel-visibility";
 import { getGlobalSwipeAnchor, subscribeGlobalSwipeAnchor } from "../scroll/swipeState";
 import { useTeamConversationMode } from "../team-conversation-mode";
+import { usePeerConversationMode } from "../peer-conversation-mode";
 import { useToolCallInspectorHost } from "../tool-call/tool-call-inspector-host";
 import {
 	getCategory,
@@ -122,7 +123,9 @@ import {
 } from "./reasoning-translation-visibility";
 import { measureElement } from "./registry";
 import { resolveRenderExtra } from "./render-registry";
-import { formatRoundFoldTitle } from "./round-group-compose";
+import { buildLiveRoundTitle, formatRoundFoldTitle } from "./round-group-compose";
+import { toProgressSamples } from "./round-progress-samples";
+import { describeTurnProgress } from "../interaction/turn-progress-phrase";
 import { roundHeadMessageId } from "./round-head-key";
 import type { RoundRailLabels } from "./round-rail/RoundRail";
 import { RoundRail } from "./round-rail/RoundRail";
@@ -1079,6 +1082,15 @@ export const PretextExactMessageList = memo(
 				() => new Set(),
 			);
 			/**
+			 * 读者**显式收起**的 live 轮（轮首 spec 的 key）。
+			 *
+			 * live 轮默认展开为限高滚动框（Devin 式体验），「收起」是例外，所以要单独
+			 * 记这个反向集合；done 轮不使用它 —— 它们的展开仍由 `roundPreviewOpen` 驱动。
+			 */
+			const [roundPreviewClosed, setRoundPreviewClosed] = useState<ReadonlySet<string>>(
+				() => new Set(),
+			);
+			/**
 			 * 已「提升为完整行」的轮（轮首 spec 的 key）。
 			 *
 			 * 这些轮不合成折叠条，整轮回到内联 —— 每个元素都是正常行，拿到完整
@@ -1089,11 +1101,24 @@ export const PretextExactMessageList = memo(
 			// biome-ignore lint/correctness/useExhaustiveDependencies: narratorId is the switch signal
 			useEffect(() => {
 				setRoundPreviewOpen(new Set());
+				setRoundPreviewClosed(new Set());
 				setRoundPinnedOpen(new Set());
 				foldedChildMetaRef.current.clear();
 			}, [narratorId]);
-			const onToggleRoundPreview = useCallback((roundKey: string) => {
+			const onToggleRoundPreview = useCallback((roundKey: string, mode: "done" | "live" = "done") => {
 				if (!roundKey) return;
+				// live 轮默认展开，所以「点一下」要记的是反向的显式收起；done 轮默认收起，
+				// 记的仍是正向的显式预览。两个集合互不通用 —— 同一轮从 live 结算成 done 后，
+				// 读者此前的「收起」不该让它永远消失，而该让它回到 done 的默认收起态。
+				if (mode === "live") {
+					setRoundPreviewClosed((prev) => {
+						const next = new Set(prev);
+						if (next.has(roundKey)) next.delete(roundKey);
+						else next.add(roundKey);
+						return next;
+					});
+					return;
+				}
 				setRoundPreviewOpen((prev) => {
 					const next = new Set(prev);
 					if (next.has(roundKey)) next.delete(roundKey);
@@ -1103,9 +1128,16 @@ export const PretextExactMessageList = memo(
 			}, []);
 			const onPromoteRound = useCallback((roundKey: string) => {
 				if (!roundKey) return;
-				// 提升时顺带退出预览：否则重建后这一轮虽然内联了，残留的预览记录会
-				// 让它在将来又被折回去时直接以预览态出现。
+				// 提升时顺带退出预览/收起：否则重建后这一轮虽然内联了，残留的预览记录会
+				// 让它在将来又被折回去时直接以预览态出现；残留的显式收起也会让 live 轮
+				// 重新折起时直接合上，读者完全不知道为什么窗口不见了。
 				setRoundPreviewOpen((prev) => {
+					if (!prev.has(roundKey)) return prev;
+					const next = new Set(prev);
+					next.delete(roundKey);
+					return next;
+				});
+				setRoundPreviewClosed((prev) => {
 					if (!prev.has(roundKey)) return prev;
 					const next = new Set(prev);
 					next.delete(roundKey);
@@ -1128,6 +1160,7 @@ export const PretextExactMessageList = memo(
 					isSubagent,
 					expandedRoundKeys: roundPinnedOpen,
 					previewRoundKeys: roundPreviewOpen,
+					closedRoundKeys: roundPreviewClosed,
 					isLiveSpec: (spec: {
 						kind?: string;
 						key?: string;
@@ -1168,19 +1201,36 @@ export const PretextExactMessageList = memo(
 					buildTitle: ({
 						durationMs,
 						tokens,
+						mode,
+						liveSpecs,
 					}: {
 						durationMs: number | undefined;
 						tokens: number | undefined;
-					}) => formatRoundFoldTitle(t("roundFoldDone"), durationMs, tokens),
+						mode: "done" | "live";
+						liveSpecs: readonly unknown[];
+					}) => {
+						// 进行中的轮：报「正在处理 17m 6s · 正在跑测试」。
+						// 阶段短语在这里就地推导（纯函数、零模型调用），样本直接取自
+						// 被折的过程元素 —— 不需要把整个 WS 工具流穿过三层传进来。
+						if (mode === "live") {
+							const phrase = describeTurnProgress(
+								toProgressSamples(liveSpecs),
+								t,
+							)?.text;
+							return buildLiveRoundTitle(t("roundFoldWorking"), durationMs, phrase);
+						}
+						return formatRoundFoldTitle(t("roundFoldDone"), durationMs, tokens);
+					},
 				}),
-				[
-					roundFoldingEnabled,
-					isSubagent,
-					roundPinnedOpen,
-					roundPreviewOpen,
-					roundUsageByMessageId,
-					t,
-				],
+			[
+				roundFoldingEnabled,
+				isSubagent,
+				roundPinnedOpen,
+				roundPreviewOpen,
+				roundPreviewClosed,
+				roundUsageByMessageId,
+				t,
+			],
 			);
 			// Keys whose row currently hosts a dynamic body (assigned during render from
 			// `dynamicRowKeys` below). Read at report time so a reporter that fires after
@@ -2551,6 +2601,26 @@ export const PretextExactMessageList = memo(
 						: undefined,
 				[teamMode],
 			);
+			// Peer conversation merge (opt-in; null unless a host explicitly asks to see
+			// one peer's exchange inside this timeline). Same audience rule as team mode:
+			// only the narrator this mode was created for, never a nested list.
+			const providedPeerMode = usePeerConversationMode();
+			const peerMode =
+				providedPeerMode && !isSubagent && providedPeerMode.narratorId === narratorId
+					? providedPeerMode
+					: null;
+			const peerConversation = useMemo(
+				() =>
+					peerMode
+						? {
+								narratorId: peerMode.narratorId,
+								peerId: peerMode.peerId,
+								peerName: peerMode.peerName,
+								messages: peerMode.messages,
+							}
+						: undefined,
+				[peerMode],
+			);
 			const pretextDocument = usePretextDocument(narratorId, {
 				suspended,
 				compactAuxiliaryContent,
@@ -2620,6 +2690,7 @@ export const PretextExactMessageList = memo(
 				onScrollTopCorrection,
 				isSubagent,
 				...(teamConversation ? { teamConversation } : {}),
+				...(peerConversation ? { peerConversation } : {}),
 			});
 			// Team mode: report the loaded window so its events page together with the messages.
 			const teamWindowReport = teamMode?.onWindowChange;
@@ -5941,6 +6012,7 @@ export const PretextExactMessageList = memo(
 							: undefined,
 						// 整轮折叠条的两级展开（见 ExactRowProps 的对应说明）。
 						roundPreviewOpen,
+						roundPreviewClosed,
 						onToggleRoundPreview,
 						onPromoteRound,
 						onResumeSubagentRecovery: handleResumeSubagentRecovery,

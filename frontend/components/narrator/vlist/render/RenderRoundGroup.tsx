@@ -1,24 +1,33 @@
 "use client";
 
 /**
- * RenderRoundGroup.tsx — 整轮折叠条（"已处理 2m 14s"）。三态，两级展开。
+ * RenderRoundGroup.tsx — 整轮折叠条。三态，两级展开。
+ *
+ * 两种形态共用这一套状态机，只有标题与高度上界不同：
+ *   - `done`（默认）：一**已完成**的轮。"已处理 2m 14s · 12.3k token"，
+ *     折的是「过程」，最终回复留在外面。
+ *   - `live`：一**正在跑**的轮。"正在处理 17m 6s · 正在跑测试"，折的是全部
+ *     过程元素，关进更高的限高窗口 —— 长轮不再把整屏推走，而读者仍能在窗口
+ *     里看见最新的工具行。头部带一个呼吸点，「还在跑」在收起态也可见。
  *
  *   1. **收起**：一行头部。高度是常量（measure 层给出），零测量。
  *   2. **盒内预览**（点一下）：头部 + 被折元素原样渲染在下面。这一态的高度
  *      **不预测**，由 ResizeObserver 实测后经 `onUnknownHeight` 上报，shell 的
- *      `heightOverrides` 覆盖回几何（见 `round-fold-heights` 的 retain 防线）。
+ *      `heightOverrides` 覆盖回几何。
  *   3. **提升为完整行**（预览里再点一次「展开为完整行」）：整轮回到内联，
  *      折叠条从序列里消失 —— 这一步由 shell 重建文档完成，本组件不参与。
  *
- * 为什么要两级：预览是「快速看一眼这轮做了什么」，内容仍在盒子里，因此没有
- * 右键菜单 / 块选中 / 独立虚拟化；真要继续操作这一轮的内容，就该把它提升为
- * 正常行，让每个元素都拿到完整身份。
+ * 为什么要两级：预览是「快速看一眼这轮做了什么」。子元素**保留自己的折叠能力**
+ * （`ExactRow` 按子元素自己的 key 接 `onToggle`，所以工具卡能点开看 Command /
+ * Output、Thoughts 能展开）；仍然缺的是右键菜单与块选中 —— 要那两样就该把它
+ * 提升为正常行，让每个元素拿到完整身份。
  *
  * 本文件在 `render/` 下，不在零测量守卫扫描的纯路径里（见 CONTRACT.md §0）。
  */
 
 import { IconChevronRight } from "@tabler/icons-react";
 import type { ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 /**
@@ -27,7 +36,20 @@ import { useTranslation } from "react-i18next";
  * 选 ~13 行工具行：足够看出一轮用了哪些工具、卡在哪，又不至于把后续内容全推走。
  * 不跟随行距设置：这是「一屏能看多少」的取舍，而不是排版参数。
  */
-const ROUND_FOLD_PREVIEW_MAX_HEIGHT = 260;
+export const ROUND_FOLD_PREVIEW_MAX_HEIGHT = 260;
+
+/**
+ * 进行中轮（限高窗口）的高度上界（px）。
+ *
+ * 与已完成轮的 260 是两回事，但**不是**「越大越好」：这个窗口是读者正盯着看的
+ * 工作现场，给太高就会把输入框和后续内容一并挤出屏幕，反而失去「限高」的意义。
+ * 240 ≈ 12 行工具行：够看清当前在跑什么、以及它上一步做了什么，又保证一屏里
+ * 还留得住别的东西。
+ *
+ * 与 `measure-round-group` 的 `ROUND_LIVE_PREVIEW_MAX_HEIGHT` 必须一致 ——
+ * 这里只是渲染值，那边是测量契约。
+ */
+const ROUND_LIVE_PREVIEW_MAX_HEIGHT = 240;
 
 export type RoundGroupRenderData = {
 	/** 已拼好的标题（"已处理 2m 14s"）。 */
@@ -36,6 +58,8 @@ export type RoundGroupRenderData = {
 	childCount: number;
 	/** 这一轮的文件改动行数；缺失时整段不渲染（见 measure-round-group 的说明）。 */
 	diffStats?: { added: number; removed: number };
+	/** `live` = 正在跑的轮（限高窗口）；缺省/`done` = 已完成的轮。 */
+	mode?: "done" | "live";
 };
 
 /**
@@ -81,13 +105,86 @@ export function RenderRoundGroup({
 	children?: ReactNode;
 }) {
 	const { t } = useTranslation("narrator");
+	const isLive = data.mode === "live";
+	const previewMaxHeight = isLive
+		? ROUND_LIVE_PREVIEW_MAX_HEIGHT
+		: ROUND_FOLD_PREVIEW_MAX_HEIGHT;
+	// live 限高窗口的滚动贴底：默认跟随最新工具行；读者向上翻看时暂停，
+	// 重新回到贴底位置后恢复跟随。done 预览不用它 —— 那是静态回看，内容不会继续长。
+	const previewScrollRef = useRef<HTMLDivElement | null>(null);
+	const pinnedToBottomRef = useRef(true);
+	/**
+	 * 「下一次渲染不要贴底」的一次性标记。
+	 *
+	 * 框内点击几乎总是「展开/收起某张卡」：卡片随之改变高度，若这一帧继续贴底，
+	 * 读者刚点开的那张卡会被自身的增高顶出视野上沿（他只是点了一下，内容却"跑掉了"）。
+	 * 所以点击先把标记立起来，随后的那次渲染消费掉它，保持读者的阅读位置。
+	 *
+	 * 只抑制**一帧**：下一个流式片段到达时跟随照常恢复，读者不会被永久脱离最新内容。
+	 */
+	const suppressFollowOnceRef = useRef(false);
+	// 每次重新展开 live 窗口都回到「跟随最新」的初始状态；否则读者上次上滚暂停后，
+	// 收起再展开会看到窗口停在半中间，像漏掉了最新进展。
+	useEffect(() => {
+		if (open && isLive) pinnedToBottomRef.current = true;
+	}, [open, isLive]);
+	// 故意不带依赖数组：跟随贴底的时机是「新内容渲染完之后」，而 React 对 ReactNode
+	// children 没有可靠的相等性可写进依赖（同一个父级每次渲染都造新节点，写进去等于
+	// 每次都跑；不写又漏掉流式追加）。每次渲染后检查一次是幂等的 —— 只有贴底
+	// 时才赋值 scrollTop，不跟随 / 收起 / done 轮都被前置条件挡掉，开销是一次
+	// 属性读取。biome 的 useExhaustiveDependencies 不查无依赖数组的 effect。
+	useEffect(() => {
+		if (!open || !isLive || !pinnedToBottomRef.current) return;
+		const el = previewScrollRef.current;
+		if (!el) return;
+		// 读者在框里点开一张卡时，卡片会瞬间长高。这一刻**不能**继续贴底：
+		// 那会把他刚点开的卡片顶出视野上沿，看起来像「点了之后内容消失了」。
+		// 框内展开本来就是这个窗口的正当用法（见文件头的两级展开说明），
+		// 所以这里让位——只保持他当前的阅读位置，下一批流式内容到达时再恢复跟随。
+		if (suppressFollowOnceRef.current) {
+			suppressFollowOnceRef.current = false;
+			return;
+		}
+		el.scrollTop = el.scrollHeight;
+	});
+	/**
+	 * 框内发生了什么交互 —— 目前只用来判断「这一下会不会改变高度」。
+	 *
+	 * 用捕获阶段的委托而不是给每个子元素挂回调：子元素是外部渲染进来的任意卡片
+	 * （工具卡、推理块、trace 行……），每种的可点击区域都不一样，逐个接线必然漏。
+	 * 这里只做一件事：立一个一次性标记，让紧随其后的那次渲染不贴底。
+	 *
+	 * 为什么不检查点的是不是「展开按钮」：框内可点的东西几乎都会改高度（展开工具
+	 * 详情、展开 trace 的早期行、切翻译），而漏判的代价（读者点开后卡片被顶走）
+	 * 比多判的代价（这一帧不跟随，下一批流式内容到达即恢复）严重得多。
+	 */
+	const handlePreviewInteraction = () => {
+		if (!isLive || !pinnedToBottomRef.current) return;
+		suppressFollowOnceRef.current = true;
+	};
+	const handlePreviewScroll = () => {
+		const el = previewScrollRef.current;
+		if (!el) return;
+		// 允许几 px 的取整误差：小数像素 / 缩放分辨率下 scrollHeight 与
+		// scrollTop+clientHeight 很少正好相等，按 0 判定会让贴底跟随莫名失效。
+		const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+		pinnedToBottomRef.current = distanceToBottom <= 8;
+	};
 	return (
-		<div style={{ paddingBottom: open ? 4 : 0 }}>
+		<div style={{ paddingBottom: open ? 4 : 0 }} data-round-group-mode={data.mode ?? "done"}>
 			<button
 				type="button"
 				onClick={onToggle}
 				aria-expanded={open}
-				title={open ? t("roundFoldCollapse") : t("roundFoldExpand")}
+				title={
+					isLive
+						? open
+							? t("roundFoldLiveCollapse")
+							: t("roundFoldLiveExpand")
+						: open
+							? t("roundFoldCollapse")
+							: t("roundFoldExpand")
+				}
 				style={{
 					display: "inline-flex",
 					alignItems: "center",
@@ -104,6 +201,22 @@ export function RenderRoundGroup({
 					lineHeight: 1.5,
 				}}
 			>
+				{/* 进行中的轮：前置一个呼吸点，让「还在跑」这件事在收起态也一眼可见 ——
+				    时间数字本身是静默的，静止的数字看起来像已经结束了。 */}
+				{isLive ? (
+					<span
+						aria-hidden
+						data-round-group-live-dot
+						style={{
+							width: 6,
+							height: 6,
+							borderRadius: "50%",
+							background: "var(--mantine-color-blue-5)",
+							flexShrink: 0,
+							animation: "pulse-dot 1.6s ease-in-out infinite",
+						}}
+					/>
+				) : null}
 				<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
 					{data.title}
 				</span>
@@ -136,8 +249,11 @@ export function RenderRoundGroup({
 						   实测读到的就是滚动容器的固定尺寸，因此与回填不冲突。
 						   `overscrollBehavior: contain` 防止滚到底后继续带动整页。 */}
 						<div
+							ref={previewScrollRef}
+							onScroll={handlePreviewScroll}
+							onClickCapture={handlePreviewInteraction}
 							style={{
-								maxHeight: ROUND_FOLD_PREVIEW_MAX_HEIGHT,
+								maxHeight: previewMaxHeight,
 								overflowY: "auto",
 								overscrollBehavior: "contain",
 								paddingRight: 4,

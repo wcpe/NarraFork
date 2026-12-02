@@ -106,6 +106,7 @@ const PROP_KEYS = {
 	resolveToolDetailStatus: true,
 	outlineAskSlot: true,
 	roundPreviewOpen: true,
+	roundPreviewClosed: true,
 	onToggleRoundPreview: true,
 	onPromoteRound: true,
 } satisfies Record<keyof ExactRowProps, true>;

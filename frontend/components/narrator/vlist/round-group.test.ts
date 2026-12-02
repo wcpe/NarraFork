@@ -183,6 +183,18 @@ describe("isFinalReplySpec", () => {
 	it("工具卡 / activity trace 是过程内容，不是回复", () => {
 		expect(isFinalReplySpec(toolCall())).toBe(false);
 	});
+
+	/**
+	 * ⚠️ 回归：流式正文与最终回复同 kind（`markdown`），只差 `opts.streamingContent`。
+	 * 只看 kind 会让正文一开始流式就被判成「这一轮有结论了」——live 窗口随即不再打开，
+	 * 长轮在流式期间整屏内联。
+	 */
+	it("⚠️ 仍在流式的正文不算最终回复", () => {
+		const streaming = { ...assistantText(), opts: { streamingContent: true } } as never;
+		expect(isFinalReplySpec(streaming)).toBe(false);
+		// 同一元素去掉流式标记后才是结论 —— 差别只在这一位。
+		expect(isFinalReplySpec({ ...assistantText(), opts: {} } as never)).toBe(true);
+	});
 });
 
 // ── splitRoundSegments ────────────────────────────────────────────────────

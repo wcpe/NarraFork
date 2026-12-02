@@ -18,6 +18,7 @@ import type {
 	RenderLod,
 } from "@shared/pretext-layout/prepared-block";
 import { traceMetrics } from "./measure-tool-run";
+import type { RoundFoldMode } from "../round-group";
 
 /** 折叠条的数据（由 adapter 在合成事件时填好）。 */
 export type RoundGroupData = {
@@ -31,6 +32,14 @@ export type RoundGroupData = {
 	 * 见 `shared/pretext-layout/tool-detail.ts` 的 `resolveFileDiffStats`。
 	 */
 	diffStats?: { added: number; removed: number };
+	/**
+	 * 折叠条形态：`done` = 已完成的轮；`live` = 正在跑的轮（限高窗口）。
+	 *
+	 * 渲染层据此决定两件事：盒内预览的高度上界（live 恒为
+	 * {@link ROUND_LIVE_PREVIEW_MAX_HEIGHT}，done 用常量 260），以及头部是否
+	 * 显示「正在处理」而非「已处理」。缺省按 `done` 处理（老数据兼容）。
+	 */
+	mode?: RoundFoldMode;
 };
 
 /** 折叠条的展开态（读者点开过）。 */
@@ -103,6 +112,19 @@ export function measureRoundGroup(
  * 实测在下一帧到达并覆盖。给偏大的值会让预览下方的内容先被推下去再收回来。
  */
 export const ROUND_PREVIEW_PLACEHOLDER_HEIGHT = 80;
+
+/**
+ * 进行中轮（限高窗口）展开时的高度上界（px）。
+ *
+ * 与已完成轮的 260 是两回事，但**不是**「越大越好」：这个窗口是读者正盯着看的
+ * 工作现场，给太高就会把输入框和后续内容一并挤出屏幕，反而失去「限高」的意义。
+ * 240 ≈ 12 行工具行：够看清当前在跑什么、以及它上一步做了什么，又保证一屏里
+ * 还留得住别的东西。
+ *
+ * 比它更长的内容靠在框内滚动查看；单个工具卡想细看就点开它（框内展开，窗口
+ * 仍是这个高度，卡片自己在框里长高）。
+ */
+export const ROUND_LIVE_PREVIEW_MAX_HEIGHT = 240;
 
 /** 折叠条自身高度与档位无关；保留此函数仅为兼容既有调用方。 */
 export function roundFoldDisabledAtLod(_lod: RenderLod): boolean {

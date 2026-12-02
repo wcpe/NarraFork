@@ -91,6 +91,10 @@ const NO_LABELS_KINDS: Record<string, string> = {
 	// Team page rows: the team mode provider words the chip and the divider (projects i18n).
 	"team-chip": "chip text composed by the team mode provider",
 	"team-event": "divider text composed by the team mode provider",
+	// 对等往来气泡：正文、发送方名字、方向、时间全来自合成时的 data；唯一可能
+	// 需要本地化的是时间格式，由渲染层按 `language` 自行格式化（不经过 labels
+	// bundle）—— 与 round-group 同一条路子。
+	"peer-message": "content composed by the peer transform; time formatted from language prop",
 };
 
 describe("renderLabelsForKind — every chrome-painting kind is localizable", () => {

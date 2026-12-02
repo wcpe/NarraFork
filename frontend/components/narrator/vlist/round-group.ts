@@ -80,9 +80,18 @@ export function isRoundStartSpec(spec: ElementSpec, options?: { isSubagent?: boo
  * 只认 markdown（assistant 正文）。tool-call / activity-trace / reasoning 等
  * 都是过程内容，要被折进 pill 里。**不收 `turn-usage` / `system-simple`**：
  * 它们常常排在一轮末尾，被当成最终回复会让 pill 折到它们前面，正文反而露在外面。
+ *
+ * ⚠️ **仍在流式中的正文不算最终回复**。它和最终回复是同一个 kind（`markdown`），
+ * 只差 `opts.streamingContent`；而「这一轮收尾了没有」恰恰是这个区别。把它们
+ * 混为一谈的后果是双向的：`planRoundFold` 会以为这一轮已经结束而把过程折起来，
+ * `planLiveRoundFold` 会以为有结论可留而**不开窗口** —— 于是长轮在流式期间
+ * 整屏内联，恰好是限高窗口要解决的场景。判据见 {@link isFinalReplySpec}。
  */
 export function isFinalReplySpec(spec: ElementSpec): boolean {
-	return spec.kind === "markdown";
+	if (spec.kind !== "markdown") return false;
+	// 流式中的正文是「正在说的话」，不是「说完了的结论」。
+	if (spec.opts?.streamingContent === true) return false;
+	return true;
 }
 
 /**
@@ -136,6 +145,82 @@ export function isRoundLive(
 
 /** 折叠段至少要藏住几个元素才值得折（1 = 有东西藏就折）。 */
 export const ROUND_FOLD_MIN = 1;
+
+/**
+ * 折叠条的形态。
+ *
+ *   - `done`：已完成的轮。折起来的是「过程」，最终回复留在外面 —— 读起来是
+ *     「我的提问 → 已处理 2m 14s → 结论」。
+ *   - `live`：**正在跑的这一轮**。没有最终回复可留，所以折起来的是**全部过程
+ *     元素**，把它们关进一个限高窗口里滚动。头部报「正在处理 17m 6s · 阶段」。
+ *
+ * 两者共用同一个元素种类与同一套渲染路径，只在标题与展开态高度上不同。
+ */
+export type RoundFoldMode = "done" | "live";
+
+/**
+ * 决定**进行中**的这一轮要不要关进限高窗口。返回 null = 整轮内联。
+ *
+ * 与 {@link planRoundFold} 的取舍正相反：那边「有活跃元素就不折」，因为折一个
+ * 正在工作的轮是反读者的；这里恰恰是**为**活跃的轮服务的 —— 长轮（几十上百次
+ * 工具调用）内联会把整屏推走，让读者看不到最新的那一句正文。限高窗口把过程
+ * 收进固定高度里，头部持续报时长与当前阶段，最新的工具行仍在窗口内可见。
+ *
+ * 三条不折：
+ *   1. **这一轮已经有最终回复** —— 那是 `done` 的职责，交给 planRoundFold。
+ *   2. **过程太短** —— 只有一两个元素时，限高窗口比内联还占地方。
+ *   3. **读者手动展开了这一轮** —— `expanded` 优先于一切自动折叠。
+ */
+export function planLiveRoundFold(
+	specs: readonly ElementSpec[],
+	segment: RoundSegment,
+	options?: {
+		/** 单功能开关（设置里可关）。 */
+		enabled?: boolean;
+		/** 读者手动把这一轮提升为完整行。 */
+		expanded?: boolean;
+		/** 判定「这个元素还在跑」。用来确认这一轮确实没有收尾。 */
+		isLiveSpec?: (spec: ElementSpec) => boolean;
+		/** 至少要有这么多个过程元素才值得开窗口（默认见 {@link LIVE_FOLD_MIN_ELEMENTS}）。 */
+		minElements?: number;
+	},
+): { foldFrom: number; foldTo: number } | null {
+	if (options?.enabled === false) return null;
+	if (options?.expanded) return null;
+	// 已经有最终回复 → 它不是「进行中」，交给 done 路径。
+	if (segment.finalReplyIndex >= 0) return null;
+
+	// 折起轮首之后的**全部**元素（含尾部正在流式的那一段）：窗口要展示的正是
+	// 「目前都做了些什么」，漏掉尾部就等于漏掉最新动作。
+	const foldFrom = segment.startIndex + 1;
+	const foldTo = segment.endIndex;
+	const minElements = options?.minElements ?? LIVE_FOLD_MIN_ELEMENTS;
+	if (foldTo - foldFrom < minElements) return null;
+
+	// 调用方给了谓词却判定「没有活跃元素」时不开窗口：那种情况多半是这一轮
+	// 出错中断了（没有最终回复也没人在跑），把残骸折进窗口只会藏起错误。
+	if (options?.isLiveSpec) {
+		let anyLive = false;
+		for (let i = segment.startIndex; i < segment.endIndex; i++) {
+			if (options.isLiveSpec(specs[i]!)) {
+				anyLive = true;
+				break;
+			}
+		}
+		if (!anyLive) return null;
+	}
+
+	return { foldFrom, foldTo };
+}
+
+/**
+ * 进行中的轮至少要攒到这么多个过程元素才值得开限高窗口。
+ *
+ * 选 2（原为 3）：限高窗口默认展开，读者一进来就能看到现场；即使只有
+ * 两个过程元素，窗口的固定开销也不高于把它们内联推屏的成本。Devin 式
+ * 体验要求 live 轮尽早进入「限高内滚」形态。
+ */
+export const LIVE_FOLD_MIN_ELEMENTS = 2;
 
 /**
  * 决定这一轮折不折、折哪一段。返回 null = 整轮内联。
