@@ -36,6 +36,9 @@ import {
 } from "./team-conversation-transform";
 import type { VListItem } from "./vlist-pipeline";
 import { findLatestSpecTasksToolUseIdInMessages } from "./vlist-spec-tasks-pin";
+import type { RoundFoldMode } from "./round-group";
+import { applyPeerConversation } from "./peer-conversation-transform";
+import type { PeerConversationMode } from "../peer-conversation-mode";
 
 export interface BuildPretextDocumentLayoutOptions {
 	compactAuxiliaryContent?: boolean;
@@ -82,6 +85,16 @@ export interface BuildPretextDocumentLayoutOptions {
 	planTreeView?: (key: string) => PlanTreeView | undefined;
 	recentMessageIds?: ReadonlySet<string>;
 	resolveRecentMessageIds?: (messages: readonly NarratorMsg[]) => ReadonlySet<string>;
+	/**
+	 * 对等往来合流（opt-in）：把某个 peer 的消息按时间插进本会话的时间轴。
+	 *
+	 * 缺省 = 不合流（会话页默认什么都不提供，构建与以前完全一致）。
+	 * 见 `peer-conversation-transform.ts` 与 `peer-conversation-mode.ts`。
+	 */
+	peerConversation?: Pick<
+		PeerConversationMode,
+		"narratorId" | "peerId" | "peerName" | "messages"
+	>;
 	/**
 	 * 整轮折叠：读者已展开的轮（按轮首 spec 的 key 记）、折叠开关与标题拼装。
 	 *
@@ -525,6 +538,16 @@ export function buildPretextDocumentLayout(
 			})
 		: null;
 	const adapterUnits = team ? team.units : groupedUnits;
+	/**
+	 * 对等往来合流（opt-in）：读者明确要看「我与某个 peer 的往来」时，把对端的
+	 * 消息按时间插进自己的时间轴。
+	 *
+	 * 放在 team 之后：两者互斥地服务于不同页面（团队页 vs 会话页），但即便将来
+	 * 同时开启，先后顺序也只影响同毫秒内的相对位置，不会丢消息。
+	 */
+	const peerUnits = options.peerConversation
+		? applyPeerConversation(adapterUnits, options.peerConversation).units
+		: adapterUnits;
 	/**
 	 * Which activity group each morphable identity belongs to — computed at EVERY level.
 	 *

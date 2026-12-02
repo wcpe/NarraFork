@@ -56,4 +56,16 @@ export type VListElementKind =
 	 */
 	| "team-chip"
 	/** Team page only (opt-in): a team event as a thin divider at its time. */
-	| "team-event";
+	| "team-event"
+	/**
+	 * 对等叙述者之间的一条往来消息（合进主会话时间轴时）。
+	 *
+	 * 由 `vlist/peer-conversation-transform.ts` 在 layout 阶段合成：读者明确要看
+	 * 与某个 peer 的往来时，对端的消息按 `buffered_at` 插进自己的时间轴，于是
+	 * 「我们俩聊了什么」是一条完整时间线，而不是两条各自缺一半。
+	 *
+	 * 与 `injection-bubble` 的区别：那个渲染的是**本文档自己的**注入消息（含我
+	 * 收到的 peer 消息）；这个渲染的是**来自另一个会话**、按需合流进来的投影，
+	 * 自带发送方向（左/右）。
+	 */
+	| "peer-message";

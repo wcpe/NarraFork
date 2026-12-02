@@ -25,6 +25,7 @@ import { TEXT_PREVIEW_MAX_CHARS } from "@shared/pretext-layout/text-preview";
 import { measureAskInPassing } from "./measure/measure-ask-in-passing";
 import { measureCommunicationBubble } from "./measure/measure-communication-bubble";
 import { measureInjectionBubble } from "./measure/measure-injection-bubble";
+import { measurePeerMessage } from "./measure/measure-peer-message";
 import { measureMarkdown } from "./measure/measure-markdown";
 import { measureMedia } from "./measure/measure-media";
 import { measureMessageBubble } from "./measure/measure-message-bubble";
@@ -113,6 +114,14 @@ export const VLIST_REGISTRY: Record<VListElementKind, VListMeasureEntry> = {
 		label: "Injected content bubble (framed markdown)",
 		lodSensitive: false,
 		measure: (d, w, l, o) => measureInjectionBubble(d as AnyData, w, l, o as AnyData),
+	},
+	"peer-message": {
+		kind: "peer-message",
+		label: "Peer conversation message (merged peer timeline)",
+		// 与档位无关：它是「对方说的那句话」，任何细节档位下都该完整显示 ——
+		// 折掉正文等于折掉消息本身。
+		lodSensitive: false,
+		measure: (d, w, l) => measurePeerMessage(d as AnyData, w, l),
 	},
 	markdown: {
 		kind: "markdown",

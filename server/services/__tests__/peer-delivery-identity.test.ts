@@ -26,8 +26,14 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { canonicalCommunicationPair } from "@shared/narrator-communication";
 import { cleanDb } from "../../../tests/setup";
-import { narrators, users } from "../../db/schema";
+import {
+	narratorCommunicationNodes,
+	narratorCommunicationPeers,
+	narrators,
+	users,
+} from "../../db/schema";
 import { getRuntimeTestDb } from "./agent-runtime-test-database";
 
 // 读取路径要求 worker 可读的文件库（内存库会被 `worker-required` 策略拒绝）。
@@ -128,6 +134,28 @@ beforeEach(async () => {
 			updatedAt: now,
 		},
 	]);
+	// Send 现在要求 source→target 在通信图里可达：每个端点要有节点，
+	// 两个互不隶属的 primary 之间还要有显式 peer 关系。
+	for (const id of [SENDER, PEER, CHILD]) {
+		await db
+			.insert(narratorCommunicationNodes)
+			.values({
+				narratorId: id,
+				parentNarratorId: id === CHILD ? SENDER : null,
+				originalParentNarratorId: id === CHILD ? SENDER : null,
+				version: 1,
+			})
+			.onConflictDoNothing();
+	}
+	const [endpointLo, endpointHi] = canonicalCommunicationPair(SENDER, PEER);
+	await db.insert(narratorCommunicationPeers).values({
+		id: "peer-link",
+		endpointLo,
+		endpointHi,
+		createdBy: OWNER,
+		source: "manual",
+		createdAt: now,
+	});
 });
 
 afterEach(() => {

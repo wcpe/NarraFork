@@ -17,6 +17,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { NarratorMsg } from "../narrator-panel-types";
+import type { PeerConversationMode } from "../peer-conversation-mode";
 import { onFontRevisionChange } from "./katex-runtime";
 import type { RenderLod } from "./prepared-block";
 import type { PretextDocumentInput, PretextDocumentLoadOptions } from "./pretext-document-loader";
@@ -116,6 +117,12 @@ export interface UsePretextDocumentOptions {
 	labelsRevision?: string;
 	/** Team page only: chips and dividers (see `buildPretextDocumentLayout`). */
 	teamConversation?: TeamConversationLayoutOptions;
+	/** 对等往来合流（opt-in，见 `buildPretextDocumentLayout`）：提供后按时间
+	 * 把该 peer 的消息插进本会话时间轴，缺省不合流。 */
+	peerConversation?: Pick<
+		PeerConversationMode,
+		"narratorId" | "peerId" | "peerName" | "messages"
+	>;
 	resolveToolCategory?: (toolName: string, input?: unknown) => string;
 	resolveToolColor?: (toolName: string, input?: unknown) => string;
 	/** Authoritative header summary (tool-display.getSummary), so truncated inputs
@@ -463,11 +470,14 @@ export function usePretextDocument(
 			showTokenUsage: options.showTokenUsage,
 			compactUsageLines: options.compactUsageLines,
 			formatUsageNumber: options.formatUsageNumber,
-			...(options.teamConversation ? { teamConversation: options.teamConversation } : {}),
-		}),
-		[
-			// Team page only: new events or labels re-place the dividers and chips.
-			options.teamConversation,
+		...(options.teamConversation ? { teamConversation: options.teamConversation } : {}),
+		...(options.peerConversation ? { peerConversation: options.peerConversation } : {}),
+	}),
+	[
+		// Team page only: new events or labels re-place the dividers and chips.
+		options.teamConversation,
+		// 对等合流：peer 消息序列变化（新消息进出）改变元素序列，必须触发重建。
+		options.peerConversation,
 			options.keepEmptyReasoningLive,
 			// An outline session's backend arriving unpins its old tasks card: a structural change.
 			options.pinLatestSpecTasks,

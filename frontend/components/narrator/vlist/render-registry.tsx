@@ -39,6 +39,7 @@ import { RenderPlanCard } from "./render/RenderPlanCard";
 import { RenderReasoning } from "./render/RenderReasoning";
 import { RenderReviewCard } from "./render/RenderReviewCard";
 import { RenderRoundGroup, type RoundGroupRenderData } from "./render/RenderRoundGroup";
+import { RenderPeerMessage, type PeerMessageData } from "./render/RenderPeerMessage";
 import { RenderSubagent } from "./render/RenderSubagent";
 import { RenderSubagentRecovery } from "./render/RenderSubagentRecovery";
 import { RenderSystemList } from "./render/RenderSystemList";
@@ -213,6 +214,12 @@ export function resolveRenderExtra(spec: {
 			// cache), so it is forwarded verbatim rather than recomposed here.
 			extra.roundGroupData = data as RoundGroupRenderData;
 			break;
+		case "peer-message":
+			// 气泡正文、发送方、方向都来自 spec.data（合成时写好），原样转发 ——
+			// 与 round-group 同理：这些值不参与测量缓存的身份，重建它们只会
+			// 让「几何来自缓存、正文来自现场」的两份数据漂移。
+			extra.peerMessageData = data as PeerMessageData;
+			break;
 		case "subagent-card":
 			if ("toolUseId" in data) extra.toolUseId = data.toolUseId;
 			if ("toolCallId" in data) extra.toolCallId = data.toolCallId;
@@ -347,6 +354,16 @@ export function renderElement(
 					header={extra.header as React.ReactNode}
 					onOpenRecipient={extra.onOpenRecipient as ((id: string) => void) | undefined}
 					onViewFull={extra.onViewFull as (() => void) | undefined}
+				/>
+			);
+		case "peer-message":
+			// 合流进来的对等往来消息。它是纯文本气泡（不走 markdown），高度由
+			// `measurePeerMessage` 真实文本测量得出，因此不走 unknown-height 通道。
+			return (
+				<RenderPeerMessage
+					measured={m as never}
+					data={extra.peerMessageData as never}
+					language={(extra.language as string | undefined) ?? "zh-CN"}
 				/>
 			);
 		case "injection-bubble":
