@@ -36,7 +36,6 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { useTranslation } from "react-i18next";
 import { useFolderDisplay } from "../../hooks/useFolderDisplay";
 import { useModelGrouping } from "../../hooks/useModelGrouping";
-import { useArchiveNarrator } from "../../hooks/useNarrator";
 import type { NarratorListWSEvent } from "../../hooks/useNarratorWS";
 import { useFsRevealCapability } from "../../hooks/usePlatform";
 import { usePendingTabKey } from "../../hooks/useRecentTabKeyboardNav";
@@ -80,6 +79,7 @@ import { CreateNarratorLazyModal } from "../narrator/CreateNarratorLazyModal";
 import type { CreateNarratorResult } from "../narrator/CreateNarratorModal";
 import { PANEL_WINDOW_FEATURES, recentTabWindowHref } from "../window/panel-window";
 import { getNarratorStatusIconColor } from "./narrator-status-icon-logic";
+import { RecentTabArchiveModal } from "./RecentTabArchiveModal";
 import {
 	type RecentTabCardActions,
 	RecentTabDetailCard,
@@ -663,7 +663,6 @@ function ScopedRecentTabList({
 	const [renameValue, setRenameValue] = useState("");
 	const [renaming, setRenaming] = useState(false);
 	const [archiveConfirmTab, setArchiveConfirmTab] = useState<{ id: string } | null>(null);
-	const archiveNarrator = useArchiveNarrator();
 	const [editFolder, setEditFolder] = useState<RecentTab | null>(null);
 	/** The folder being edited was just made, so the dialog asks for its name. */
 	const [editFolderIsNew, setEditFolderIsNew] = useState(false);
@@ -1136,13 +1135,6 @@ function ScopedRecentTabList({
 		archiveTabRow(ctxTab);
 	}, [ctxMenu, ctxTab, archiveTabRow, setCtxMenu]);
 
-	/** 执行归档 */
-	const handleArchiveConfirm = useCallback(() => {
-		if (!archiveConfirmTab) return;
-		archiveNarrator.mutate(archiveConfirmTab.id);
-		setArchiveConfirmTab(null);
-	}, [archiveConfirmTab, archiveNarrator]);
-
 	/**
 	 * The empty-section body, or null when there are tabs to render.
 	 *
@@ -1539,27 +1531,10 @@ function ScopedRecentTabList({
 								</Button>
 							</Group>
 						</Modal>
-						<Modal
-							opened={!!archiveConfirmTab}
+						<RecentTabArchiveModal
+							target={archiveConfirmTab}
 							onClose={() => setArchiveConfirmTab(null)}
-							title={tn("archiveNarrator")}
-							centered
-							size="sm"
-						>
-							<Text size="sm">{tn("archiveActiveWarning")}</Text>
-							<Group justify="flex-end" mt="md">
-								<Button variant="default" onClick={() => setArchiveConfirmTab(null)}>
-									{t("cancel")}
-								</Button>
-								<Button
-									color="orange"
-									loading={archiveNarrator.isPending}
-									onClick={handleArchiveConfirm}
-								>
-									{tn("confirmArchive")}
-								</Button>
-							</Group>
-						</Modal>
+						/>
 						<RecentTabFolderEditModal
 							folder={editFolder}
 							onClose={() => setEditFolder(null)}

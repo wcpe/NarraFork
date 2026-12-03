@@ -20,6 +20,21 @@ export interface NarratorForkModalProps {
 	onConfirm: (narratorId: string, title: string | undefined) => void;
 }
 
+/** 标题上限，与后端校验保持一致。 */
+export const FORK_TITLE_MAX_CHARS = 200;
+
+/**
+ * 把用户输入的标题解析成提交值。
+ *
+ * 留空（或只有空白）表示「沿用父叙述者的标题」，提交 undefined 而不是空串 ——
+ * 后端用 `title ?? 父标题` 决定，空串会被当成一个真的空标题写进去。
+ */
+export function resolveForkTitle(raw: string): { title?: string; tooLong?: boolean } {
+	const trimmed = raw.trim();
+	if (trimmed.length > FORK_TITLE_MAX_CHARS) return { tooLong: true };
+	return trimmed ? { title: trimmed } : {};
+}
+
 export function NarratorForkModal({
 	narratorId,
 	narratorTitle,
@@ -42,14 +57,14 @@ export function NarratorForkModal({
 
 	const handleConfirm = () => {
 		if (loading) return;
-		const trimmed = title.trim();
 		if (!narratorId) return;
-		if (trimmed.length > 200) {
+		const resolved = resolveForkTitle(title);
+		if (resolved.tooLong) {
 			setTitleError(t("forkTitleTooLong"));
 			return;
 		}
 		setTitleError(null);
-		onConfirm(narratorId, trimmed || undefined);
+		onConfirm(narratorId, resolved.title);
 	};
 
 	return (
