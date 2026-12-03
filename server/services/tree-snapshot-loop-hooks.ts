@@ -298,7 +298,7 @@ export function buildTreeSnapshotEventHooks(
 			// 正在跑"这类只为捕获服务的窗口簿记。此前窗口登记在 `captureSessionTree` 的
 			// 开关判断之前，于是开关关闭后每秒仍在刷 `Bash tree capture skipped`
 			// （生产日志 672 条 / 5 小时），纯噪音，还淹没有用信号。
-			if (!settings.chapters.treeSnapshotsEnabled) return;
+			if (!settings.workspace?.treeSnapshotsEnabled) return;
 			// Write/Edit can name their target up front, which is what lets the
 			// resulting tree delta be attributed in a shared worktree. Bash cannot,
 			// so it declares nothing and its set is derived instead.

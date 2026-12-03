@@ -25,6 +25,7 @@ import {
 	IconDeviceDesktop,
 	IconFolder,
 	IconFolderPlus,
+	IconGauge,
 	IconGitBranch,
 	IconInfoCircle,
 	IconMessages,

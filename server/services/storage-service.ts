@@ -1214,7 +1214,7 @@ export async function cleanupAllShares(): Promise<{ removed: number; freedBytes:
  * by removed chapters have no owner record, and deleting one would lose whatever it
  * still holds.
  */
-export async function cleanupOrphanedWorktrees(): Promise<{
+export async function repackTreeSnapshots(): Promise<{
 	removed: number;
 	freedBytes: number;
 }> {
@@ -1269,7 +1269,7 @@ export const storageService = {
 	cleanupOrphanedUploads,
 	cleanupOrphanedChatAttachments,
 	cleanupAllShares,
-	cleanupOrphanedWorktrees,
+	repackTreeSnapshots,
 	cleanupOrphanedTreeSnapshots,
 
 	pruneContainerImages,

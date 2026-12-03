@@ -83,7 +83,12 @@ async function runLoop(
 ): Promise<AgentEvent[]> {
 	const events: AgentEvent[] = [];
 	const controller = new AbortController();
-	for await (const event of agentLoop(makeConfig(controller.signal, overrides), "继续", history)) {
+	// 0.9.15 的循环分别持有"原始行"和"已构建的历史"：预检估算读的是后者，
+	// 只给 rows 会让它看到空输入，白白放行。
+	for await (const event of agentLoop(makeConfig(controller.signal, overrides), "继续", {
+		rows: history as never,
+		built: history,
+	})) {
 		events.push(event);
 	}
 	return events;

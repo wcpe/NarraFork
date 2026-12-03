@@ -118,7 +118,11 @@ function makeConfig(signal: AbortSignal): AgentConfig {
 async function runLoop(history: unknown[]): Promise<AgentEvent[]> {
 	const controller = new AbortController();
 	const events: AgentEvent[] = [];
-	for await (const event of agentLoop(makeConfig(controller.signal), "继续", history)) {
+	// 预检估算读的是"已构建的历史"（`built`），只给 `rows` 会让它看到空输入。
+	for await (const event of agentLoop(makeConfig(controller.signal), "继续", {
+		rows: history as never,
+		built: history,
+	})) {
 		events.push(event);
 	}
 	return events;

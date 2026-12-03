@@ -219,7 +219,7 @@ describe("collectSessionFiles", () => {
 				`rollout-2026-01-01T00-00-00-${THREAD}.jsonl`,
 			),
 		});
-		expect(set.children.map((c) => c.path.split("/").at(-1))).toEqual([
+		expect(set.children.map((c) => c.path.split(/[\\/]/).at(-1))).toEqual([
 			`rollout-2026-01-01T00-00-05-${CHILD}.jsonl`,
 		]);
 	});

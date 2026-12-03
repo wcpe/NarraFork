@@ -52,6 +52,10 @@ const importImportSessionModal = () =>
 const ImportSessionModal = lazy(() =>
 	importImportSessionModal().then((m) => ({ default: m.ImportSessionModal })),
 );
+function preloadImportSessionModal(): void {
+	void importImportSessionModal().catch(() => {});
+}
+
 
 const BatchExportModal = lazy(() =>
 	import("../../components/narrator/session-interchange/BatchExportModal").then((m) => ({

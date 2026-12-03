@@ -13,13 +13,12 @@
  *     narrators. The row keeps `createdBy` for audit; the principal must not
  *     travel with it.
  *
-	*  2. The idle-recipient wake must go through the inbox wake path. A peer is a
-	*     primary, not a subagent: waking it as one used to throw and the surrounding
-	*     catch downgraded the whole delivery to "queued forever", so the feature
-	*     looked like it silently did nothing. Upstream has since removed the
-	*     subagent-resume call from this path, so the assertion is now simply that
-	*     the wake still happens.
- *     nothing, with no error anywhere.
+ *  2. The idle-recipient wake must go through the inbox wake path. A peer is a
+ *     primary, not a subagent: waking it as one used to throw and the surrounding
+ *     catch downgraded the whole delivery to "queued forever", so the feature
+ *     looked like it silently did nothing. Upstream has since removed the
+ *     subagent-resume call from this path, so the assertion is now simply that
+ *     the wake still happens.
  *
  * Both are asserted at the enqueue boundary rather than at the outcome, because
  * neither produces a visible failure downstream.

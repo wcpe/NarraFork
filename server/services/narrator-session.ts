@@ -10542,18 +10542,16 @@ export function updateNarratorModel(narratorId: string, model: string): void {
 			})
 			// 返回值（是否真的告警）只给调用方自己记录用，字段本身只承载"落定"。
 			.then(() => {});
-	} else if (
-		model !== FOLLOW_PARENT_MODEL &&
-		updateActiveSubagentModel(narratorId, resolveEffectiveModel(model))
-	) {
-		// Subagent: update lightweight settings map; loop picks it up via getRuntimeSettingsOverride
+	} else if (model !== FOLLOW_PARENT_MODEL) {
+		// 子代理模型切换：只更新正在运行的活动会话，由 loop 在下一次模型请求时重新读取。
 		const effectiveModel = resolveEffectiveModel(model);
-		const sa = activeSubagentSettings.get(narratorId);
+		const activeSubagent = activeNarrators.get(narratorId);
+		if (activeSubagent?.alive) activeSubagent.model = effectiveModel;
 		broadcastToNarrator(narratorId, {
 			type: "model_settings_changed",
 			narratorId,
 			model: effectiveModel,
-			reasoningEffort: sa?.reasoningEffort ?? null,
+			reasoningEffort: activeSubagent?.reasoningEffort ?? null,
 			status: "pending",
 			applyAt: "next_model_request",
 		});

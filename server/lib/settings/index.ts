@@ -55,7 +55,6 @@ import { loadSpeechSettings } from "../speech-settings";
 import { settingsUnreadable } from "../startup-status/startup-problems";
 import { normalizeCustomApiProviderSettings } from "./custom-api-providers";
 import { DEFAULTS } from "./defaults";
-import { normalizeModelContextWindows } from "./model-context-windows";
 import { _bindSettings, isMetaModelReference } from "./provider";
 import {
 	absorbProviderKeys,

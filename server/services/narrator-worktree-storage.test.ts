@@ -452,7 +452,7 @@ describe("narrator worktree protection and storage cleanup", () => {
 			status: "clear",
 		});
 		// The storage page's "worktrees" target.
-		expect(await storageService.cleanupOrphanedWorktrees()).toEqual({
+		expect(await storageService.repackTreeSnapshots()).toEqual({
 			removed: 0,
 			freedBytes: 0,
 		});

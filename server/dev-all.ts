@@ -117,14 +117,14 @@ export async function runDevAll(
 			if (code !== 0) return code;
 		}
 		signal?.throwIfAborted();
-		const backendEnv = options.production
+		const backendEnv: NodeJS.ProcessEnv = options.production
 			? { ...env, NODE_ENV: "production" }
 			: {
-					...devAllBackendEnv(env),
-					// 关掉 5 秒轮询能避免大型仓库上反复跑整树 git status。设置页的
-					// settings.watcher.nativeEnabled 也能开，但环境变量优先级更高。
-					NARRAFORK_ENABLE_NATIVE_WATCHER: "1",
-				};
+				...devAllBackendEnv(env),
+				// 关掉 5 秒轮询能避免大型仓库上反复跑整树 git status。设置页的
+				// settings.watcher.nativeEnabled 也能开，但环境变量优先级更高。
+				NARRAFORK_ENABLE_NATIVE_WATCHER: "1",
+			};
 		if (options.production && options.frontendDev)
 			backendEnv.NF_SQL_TRACE = env.NF_SQL_TRACE || "summary";
 		const backendCommand = useFrozenRuntime

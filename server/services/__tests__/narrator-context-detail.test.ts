@@ -18,13 +18,17 @@ beforeEach(() => {
 	// Bodies are deliberately present for `content_text` only: if the service ever
 	// selects `content_json` this fixture fails at SQL preparation instead of silently
 	// pulling a whole message body onto the main thread.
-	database.run(`CREATE TABLE narrators (id TEXT PRIMARY KEY, type TEXT DEFAULT 'primary', variant TEXT DEFAULT 'primary');
+	database.run(`CREATE TABLE narrators (id TEXT PRIMARY KEY, type TEXT DEFAULT 'primary', variant TEXT DEFAULT 'primary', runtime_registration_json TEXT);
 	 CREATE TABLE narrator_message_refs (narrator_id TEXT, message_id TEXT, seq INTEGER, is_compact INTEGER DEFAULT 0, segment_compact_id TEXT);
 	 CREATE INDEX refs_seq ON narrator_message_refs(narrator_id,seq);
-	 CREATE TABLE narrator_messages (id TEXT PRIMARY KEY, role TEXT, parent_tool_use_id TEXT, context_chars_json TEXT, content_text TEXT);
+	 CREATE TABLE narrator_messages (id TEXT PRIMARY KEY, role TEXT, parent_tool_use_id TEXT, content_text TEXT);
+	 -- 0.9.15 起分类统计不再挂在消息行上，而是独立表（读取方用 JOIN 关联）。
+	 CREATE TABLE narrator_message_context_stats (message_id TEXT PRIMARY KEY, role TEXT NOT NULL, parent_tool_use_id TEXT, segments_json TEXT NOT NULL);
 	 CREATE TABLE narrator_tool_calls (id TEXT PRIMARY KEY, narrator_id TEXT, message_id TEXT, tool_use_id TEXT, tool_name TEXT, execution_attempt INTEGER DEFAULT 0, created_at TEXT DEFAULT '2026-01-01', input_chars INTEGER DEFAULT 0, output_chars INTEGER DEFAULT 0);
 	 INSERT INTO narrators(id) VALUES ('n');
-	 INSERT INTO narrators(id,type,variant) VALUES ('sub','subagent','subagent:explore');`);
+	 -- 子叙述者的历史挂在这条自己那一轮的工具调用下（0.9.15 的 runtime registration）。
+	 -- 注册对象必须带 version，否则读取方按严格 schema 解析会失败。
+	 INSERT INTO narrators(id,type,variant,runtime_registration_json) VALUES ('sub','subagent','subagent:explore','{"version":1,"historyPlacement":{"toolUseId":"parent-tool"}}');`);
 	service = createContextDetailService(database);
 });
 afterEach(() => database.close());
@@ -41,20 +45,23 @@ function message(
 		parentToolUseId?: string | null;
 	} = {},
 ) {
+	const role = options.role ?? "user";
+	const parentToolUseId = options.parentToolUseId ?? null;
 	database
 		.query(
-			"INSERT INTO narrator_messages(id,role,context_chars_json,content_text,parent_tool_use_id) VALUES (?,?,?,?,?)",
+			"INSERT INTO narrator_messages(id,role,content_text,parent_tool_use_id) VALUES (?,?,?,?)",
 		)
-		.run(
-			id,
-			options.role ?? "user",
-			segments === null ? null : JSON.stringify({ segments }),
-			options.text ?? null,
-			options.parentToolUseId ?? null,
-		);
+		.run(id, role, options.text ?? null, parentToolUseId);
 	database
 		.query("INSERT INTO narrator_message_refs(narrator_id,message_id,seq) VALUES (?,?,?)")
 		.run(options.narratorId ?? "n", id, seq);
+	// 没有统计的消息就不写这一行：读取方是内连接，让它自然缺席。
+	if (segments !== null)
+		database
+			.query(
+				"INSERT INTO narrator_message_context_stats(message_id,role,parent_tool_use_id,segments_json) VALUES (?,?,?,?)",
+			)
+			.run(id, role, parentToolUseId, JSON.stringify({ segments }));
 }
 
 function toolCall(messageId: string, toolUseId: string, name: string, input = 10, output = 20) {

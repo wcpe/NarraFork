@@ -934,7 +934,9 @@ async function estimateContextOccupancyPercent(
 	signal?: AbortSignal,
 ): Promise<number | undefined> {
 	try {
-		const estimate = await estimateNarratorBuildHistoryTokens(narratorId, locale, { signal });
+		const estimate = await estimateNarratorBuildHistoryTokens(narratorId, locale, undefined, {
+			signal,
+		});
 		return estimate?.contextPercent;
 	} catch (err) {
 		logger.warn("Failed to estimate context occupancy for compact", {
@@ -967,7 +969,7 @@ export async function refreshCompactContextPercentAfter(
 		}
 		// The editor waits on this response, so keep the re-measure short: past a few seconds
 		// the stale-looking percentage is worth less than the save returning promptly.
-		const estimate = await estimateNarratorBuildHistoryTokens(narratorId, locale, {
+		const estimate = await estimateNarratorBuildHistoryTokens(narratorId, locale, undefined, {
 			deadline: Date.now() + 5_000,
 		});
 		if (estimate?.contextPercent == null) {

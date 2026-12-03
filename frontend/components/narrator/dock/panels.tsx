@@ -32,6 +32,7 @@ import {
 	IconFileText,
 	IconFlask,
 	IconFolder,
+	IconGauge,
 	IconGitBranch,
 	IconInfoCircle,
 	IconMessages,

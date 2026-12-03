@@ -552,8 +552,6 @@ export function __resolveSameOriginUrlForTests(
 	return resolveSameOriginUrl(serverBase, candidate);
 }
 
-<<<<<<< HEAD
-=======
 function resolveSameOriginPatchUrls(
 	serverBase: string,
 	step: { url: string; metaUrl: string },
@@ -782,7 +780,6 @@ async function checkChannel(
 	};
 }
 
->>>>>>> 1791a13d5 (fix(db,update,test): 迁移链改由 db:generate 重建，并接回自建服务器的 v2 检查)
 /** Capture source policy before any asynchronous detection; cached results stay immutable. */
 export async function checkForUpdate(
 	options: { force?: boolean; transport?: UpdateFetchContext } = {},
@@ -1171,17 +1168,7 @@ export async function downloadUpdate(
 	const releaseFileName = sanitizeUpdateFileName(releaseInfo.path, releaseInfo.version);
 	const updatePath = join(UPDATE_DIR, releaseFileName);
 	const tempPath = `${updatePath}.${process.pid}.${randomUUID()}.tmp`;
-<<<<<<< HEAD
 	let ownsDownloadTemp = false;
-=======
-	let ownsGithubTemp = false;
-	// Patch chains reconstruct one intermediate binary per step; both slots are
-	// alternating scratch space, so a length-N chain never needs more than two files.
-	const intermediatePaths = [`${tempPath}.step-a`, `${tempPath}.step-b`];
-	// zstd CLI 缺失要让收尾把失败报成 ZSTD_CLI_MISSING 而不是笼统的"没有可用策略"，
-	// 因此它必须在 zstd 分支之外声明——那两个分支各自都可能置位它。
-	let zstdCliMissing = false;
->>>>>>> 1791a13d5 (fix(db,update,test): 迁移链改由 db:generate 重建，并接回自建服务器的 v2 检查)
 
 	logger.info("Starting update download", {
 		version: releaseInfo.version,

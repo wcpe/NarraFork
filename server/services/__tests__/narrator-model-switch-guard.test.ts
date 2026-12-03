@@ -14,7 +14,7 @@ const realDb = { ...(await import("../../db")) };
 mock.module("../../db", () => ({ ...realDb, db, sqlite }));
 
 const { registerExternalProviderResolver } = await import("../../lib/agent/provider");
-const { settings } = await import("../../lib/settings");
+const { replaceModelOverridesForTests } = await import("../../lib/model-catalog");
 const { getModelContextWindow, DEFAULT_CONTEXT_WINDOW } = await import(
 	"../../lib/settings/provider"
 );
@@ -28,8 +28,18 @@ const websocket = await import("../../websocket/narrator-ws");
 const PROVIDER = "switchfixture";
 const TIGHT_MODEL = `${PROVIDER}:tight`;
 const ROOMY_MODEL = `${PROVIDER}:roomy`;
-/** 两个模型都挂同一个小窗口：本用例只关心"占用 vs 窗口"的判定。 */
+/**
+ * 两个模型都挂同一个小窗口：本用例只关心"占用 vs 窗口"的判定。
+ * 窗口来自模型目录的 connection 覆盖层（旧的 `settings.agent.modelContextWindows`
+ * 已随 0.9.15 退役），下面用只改内存的测试专用入口注入，不碰用户的 overrides.json。
+ */
 const FIXTURE_WINDOW = 50_000;
+const restoreModelOverrides = replaceModelOverridesForTests({
+	connections: {
+		[TIGHT_MODEL]: { contextWindow: FIXTURE_WINDOW },
+		[ROOMY_MODEL]: { contextWindow: FIXTURE_WINDOW },
+	},
+});
 /**
  * 会话 cwd 指向仓库的 `.tmp`（存在、且没有任何 AGENTS.md / CLAUDE.md），
  * 这样系统提示不会把仓库指令算进来，占用完全由替身 provider 返回的历史决定。
@@ -51,9 +61,6 @@ const adapter: ProviderAdapter = {
 	chat() {
 		throw new Error("This guard test must not contact a provider");
 	},
-	formatToolResult: () => ({}),
-	pushUserTurn: () => {},
-	pushAssistantTurn: () => {},
 	generate: async () => {
 		throw new Error("This guard test must not generate titles");
 	},
@@ -115,11 +122,13 @@ function fixture(model: string) {
 
 /**
  * 让替身返回一份"估算后达到窗口 ratio 倍"的历史。
- * estimateTokens 对 ASCII 记 0.5 token/字符，反推字符数并留出余量。
+ * 上游的估算器对 ASCII 记 0.3 token/字符（旧实现是 0.5），按实测比例反推字符数，
+ * 否则同一份 payload 算出来的占用只有目标的三分之二，触发不了阈值。
  */
+const ASCII_TOKENS_PER_CHAR = 0.3;
 function payloadForRatio(ratio: number) {
 	const window = getModelContextWindow(TIGHT_MODEL, PROVIDER) ?? DEFAULT_CONTEXT_WINDOW;
-	return "x".repeat(Math.ceil((window * ratio) / 0.5) + 1_000);
+	return "x".repeat(Math.ceil((window * ratio) / ASCII_TOKENS_PER_CHAR) + 1_000);
 }
 
 beforeEach(() => {
@@ -129,14 +138,6 @@ beforeEach(() => {
 	broadcasts = [];
 	narratorSeq = 0;
 	createdNarratorIds.length = 0;
-	// 小窗口只是"尽力而为"：一旦本机装了模型目录（modelCatalog），目录分支会排在
-	// 逐模型覆盖之前，未知模型落到 DEFAULT_CONTEXT_WINDOW（272k）。所以下面所有
-	// 尺寸都从 getModelContextWindow 的实际返回值反推，两种环境都能过。
-	settings.agent.modelContextWindows = {
-		...(settings.agent.modelContextWindows ?? {}),
-		[TIGHT_MODEL]: FIXTURE_WINDOW,
-		[ROOMY_MODEL]: FIXTURE_WINDOW,
-	};
 	spyOn(websocket, "broadcastToNarrator").mockImplementation((_id, event) => {
 		broadcasts.push(event as unknown as Record<string, unknown>);
 	});
@@ -148,6 +149,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
+	restoreModelOverrides();
 	unregister();
 	mock.module("../../db", () => realDb);
 });

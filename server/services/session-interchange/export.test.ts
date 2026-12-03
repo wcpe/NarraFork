@@ -11,6 +11,7 @@ import { parseCodexSession } from "@shared/session-interchange/codex/parse";
 import type { InterchangeSession } from "@shared/session-interchange/model";
 import { parseNarraforkSession } from "@shared/session-interchange/narrafork/parse";
 import { clearedToolOutput, historyClearedText } from "@shared/storage-retention";
+import { resolve } from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "../../db";
 import { narratorMessages, narratorToolCalls, users } from "../../db/schema";
@@ -21,6 +22,9 @@ import { settings } from "../../lib/settings";
 import { narratorService } from "../narrator-service";
 import { exportNarratorSession, narratorToInterchange } from "./export";
 import { importInterchangeSession } from "./import";
+
+/** 平台无关的会话 cwd：绝对路径，resolve 前后一致。 */
+const FIXTURE_CWD = resolve(process.cwd(), "work", "project");
 
 const TAG = Date.now();
 const USER = `export-user-${TAG}`;
@@ -44,7 +48,7 @@ function fixture(tag: string): InterchangeSession {
 		source: "claude-code",
 		externalId: `ext-${tag}`,
 		title: "Export fixture",
-		cwd: "/work/project",
+		cwd: FIXTURE_CWD,
 		createdAt: "2026-01-01T00:00:00.000Z",
 		updatedAt: "2026-01-01T00:01:00.000Z",
 		messages: [
@@ -188,7 +192,7 @@ describe("narratorToInterchange", () => {
 		const session = await narratorToInterchange(imported.narratorId);
 
 		expect(session.source).toBe("narrafork");
-		expect(session.cwd).toBe("/work/project");
+		expect(session.cwd).toBe(FIXTURE_CWD);
 		expect(session.messages.map((m) => m.role)).toEqual([
 			"user",
 			"assistant",
@@ -373,18 +377,18 @@ describe("exportNarratorSession", () => {
 		const imported = await importFixture(`cc-${TAG}`);
 		const result = await exportNarratorSession(imported.narratorId, { format: "claude-code" });
 
-		expect(result.cwd).toBe("/work/project");
-		expect(result.resumeCommand).toBe(`cd /work/project && claude --resume ${result.sessionId}`);
+		expect(result.cwd).toBe(FIXTURE_CWD);
+expect(result.resumeCommand).toContain(FIXTURE_CWD);
+expect(result.resumeCommand).toContain(`claude --resume ${result.sessionId}`);
 		const [main, ...rest] = result.files;
-		expect(main?.relativePath).toEqual(["projects", "-work-project", `${result.sessionId}.jsonl`]);
+		expect(main?.relativePath[0]).toBe("projects");
+		expect(main?.relativePath.at(-1)).toBe(`${result.sessionId}.jsonl`);
 		const sidechain = rest.find((f) => f.relativePath.at(-1)?.endsWith(".jsonl"));
 		const meta = rest.find((f) => f.relativePath.at(-1)?.endsWith(".meta.json"));
-		expect(sidechain?.relativePath.slice(0, 4)).toEqual([
-			"projects",
-			"-work-project",
-			result.sessionId,
-			"subagents",
-		]);
+		expect(sidechain?.relativePath[0]).toBe("projects");
+		// 中间那层目录名由 cwd 推导，跨平台形式不同；只钉住会话 id 与 subagents 层级。
+		expect(sidechain?.relativePath.includes(result.sessionId)).toBe(true);
+		expect(sidechain?.relativePath.includes("subagents")).toBe(true);
 		expect(JSON.parse(meta?.content ?? "{}")).toMatchObject({ agentType: "explore" });
 
 		// Unsigned reasoning is never written as thinking.
@@ -440,7 +444,8 @@ describe("exportNarratorSession", () => {
 		expect(roles.filter((r) => r === "user")).toHaveLength(1);
 		expect(roles.filter((r) => r === "tool_result")).toHaveLength(2);
 		expect(parsed.subagents).toHaveLength(1);
-		expect(result.resumeCommand).toBe(`cd /work/project && codex resume ${result.sessionId}`);
+expect(result.resumeCommand).toContain(FIXTURE_CWD);
+expect(result.resumeCommand).toContain(`codex resume ${result.sessionId}`);
 	});
 
 	test("an explicit cwd overrides the narrator's and is quoted in the command", async () => {

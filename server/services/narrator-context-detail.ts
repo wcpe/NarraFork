@@ -7,6 +7,7 @@ import {
 } from "@shared/context-composition";
 import { sqlite } from "../db";
 import { AppError, NotFoundError } from "../lib/errors";
+import { ownTurnPlacementOf } from "../lib/runtime-source";
 import {
 	type ContextHistoryEntry,
 	readContextHistoryEntries,
@@ -87,8 +88,8 @@ export async function getNarratorContextDetail(
 export function createContextDetailService(database: Database) {
 	const readMeta = (narratorId: string) =>
 		database
-			.query<{ type: string; variant: string }, [string]>(
-				"SELECT type, variant FROM narrators WHERE id = ?",
+			.query<{ type: string; variant: string; runtimeRegistrationJson: string | null }, [string]>(
+				'SELECT type, variant, runtime_registration_json AS "runtimeRegistrationJson" FROM narrators WHERE id = ?',
 			)
 			.get(narratorId);
 
@@ -127,7 +128,12 @@ export function createContextDetailService(database: Database) {
 			let drained = true;
 			try {
 				for await (const entry of readContextHistoryEntries(database, narratorId, {
-					profile: contextProfileOf(meta.type, meta.variant),
+					topLevelToolUseId: ownTurnPlacementOf({
+						// 裸 SQL 不经 Drizzle 的 json 模式，注册列要自己解回对象。
+						runtimeRegistrationJson: meta.runtimeRegistrationJson
+							? JSON.parse(meta.runtimeRegistrationJson)
+							: null,
+					}),
 					check,
 					afterSeq,
 					// The only consumer that wants tool identity: a detail row has to name the
