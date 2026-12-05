@@ -33,6 +33,7 @@ import type {
 } from "../../lib/api";
 import { KnowledgeEditor } from "./editor/KnowledgeEditor";
 import { requestActions } from "./request-actions";
+import { newRequestId } from "../../lib/request-id";
 
 const SEVERITIES: FindingSeverity[] = ["critical", "major", "minor", "suggestion"];
 
@@ -107,7 +108,7 @@ function VerdictForm({
 	const current = verdicts.includes(verdict) ? verdict : verdicts[0];
 
 	const addFinding = () =>
-		setFindings((f) => [...f, { key: crypto.randomUUID(), severity: "minor", message: "" }]);
+		setFindings((f) => [...f, { key: newRequestId(), severity: "minor", message: "" }]);
 	const updateFinding = (key: string, patch: Partial<KnowledgeFinding>) =>
 		setFindings((f) => f.map((x) => (x.key === key ? { ...x, ...patch } : x)));
 	const removeFinding = (key: string) => setFindings((f) => f.filter((x) => x.key !== key));

@@ -87,6 +87,7 @@ import type {
 	WhitelistDir,
 } from "../../../lib/api";
 import { api } from "../../../lib/api";
+import { newRequestId } from "../../../lib/request-id";
 import {
 	FOLLOW_DEFAULT_MODEL,
 	FOLLOW_PARENT_MODEL,
@@ -713,7 +714,7 @@ function NarratorDetailsContent({
 			// what the per-device model means; the same request also records it in the map.
 			const result = await switchWorkspaceMutation.mutateAsync({
 				expectedRevision: workspace.revision,
-				requestId: crypto.randomUUID(),
+				requestId: newRequestId(),
 				target: { deviceId: editDeviceId, cwd: nextCwd },
 			});
 			cwdDraft.reset(result.current.cwd);

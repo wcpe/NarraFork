@@ -28,6 +28,7 @@ import {
 	useUpdateAuthConfig,
 } from "../../hooks/useAuth";
 import type { AdminLdapConfig, AdminOidcProvider, LdapProbeResult } from "../../lib/api";
+import { newRequestId } from "../../lib/request-id";
 
 export const Route = createFileRoute("/settings/authentication")({
 	component: SettingsAuthenticationPage,
@@ -52,7 +53,7 @@ interface ProviderDraft {
 
 function toDraft(p: AdminOidcProvider): ProviderDraft {
 	return {
-		key: crypto.randomUUID(),
+		key: newRequestId(),
 		id: p.id,
 		name: p.name,
 		issuer: p.issuer,
@@ -214,7 +215,7 @@ function SettingsAuthenticationPage() {
 		setProviders((prev) => [
 			...prev,
 			{
-				key: crypto.randomUUID(),
+				key: newRequestId(),
 				id: "",
 				name: "",
 				issuer: "",
