@@ -204,6 +204,7 @@ import { LodSwitchToast } from "./lod/LodSwitchToast";
 import { type RenderLod, RenderLodCtx } from "./lod/RenderLodCtx";
 import { MobileToolPanelHost, type MobileToolPanelKind } from "./MobileToolPanelHost";
 import { AgentReferenceOpenerContext } from "./markdown/AgentReferenceLink";
+import { PullOpenerContext } from "./pulls/pull-opener";
 import { inputBlockIdOf } from "./message/block-target";
 import { EditingMessageCtx, type EditingMessageState } from "./message/EditingMessageCtx";
 import { BLOCK_ID_ATTR, MessageSelectionCtx } from "./message/MessageSelectionCtx";
@@ -1492,6 +1493,20 @@ function NarratorPanelBody({
 		[dockApiRef, pluginSurface, narratorId, projectId, workspaceDock],
 	);
 
+	/**
+	 * 打开一个 PR 的详情页。
+	 *
+	 * 有 dock 时是多实例面板；没有 dock（移动端 / 离线宿主）时是这个面板自己的全屏抽屉。
+	 * 两者都不可用（远程构建、工作区预览）时给 null，链接据此退回普通外链，
+	 * 而不是提供一个点了没反应的按钮。
+	 */
+	const pullOpener = useMemo(() => {
+		const dockOpener = dock?.openPullPanel;
+		if (dockOpener) return (pullNumber: number) => dockOpener(pullNumber);
+		if (REMOTE_BUILD || isWorkspacePreview) return null;
+		return (pullNumber: number) => setMobilePullNumber(pullNumber);
+	}, [dock, isWorkspacePreview]);
+
 	// ── Asynchronous questions (AskUserQuestion with `async: true`) ──────────
 	//
 	// Kept entirely apart from `renderPermCb.pendingPermissions`: nothing is suspended
@@ -1901,6 +1916,13 @@ function NarratorPanelBody({
 	 * full-screen drawers, and each holds a live subscription.
 	 */
 	const [mobileToolPanel, setMobileToolPanel] = useState<MobileToolPanelKind | null>(null);
+	/**
+	 * 离线 dock 时承载一个 PR 详情抽屉的编号。
+	 *
+	 * `null` 表示抽屉关着。移动端没有 dockview，PR 详情落在 MobileToolPanelHost 的全屏抽屉里，
+	 * 与 git / pulls 面板同一个宿主。
+	 */
+	const [mobilePullNumber, setMobilePullNumber] = useState<number | null>(null);
 	/** Off-dock host state for the background-tasks drawer. */
 	const [mobileTasksOpen, setMobileTasksOpen] = useState(false);
 	/**
@@ -3874,7 +3896,11 @@ function NarratorPanelBody({
 						<>
 							<MobileToolPanelHost
 								kind={mobileToolPanel}
-								onClose={() => setMobileToolPanel(null)}
+								pullNumber={mobilePullNumber}
+								onClose={() => {
+									setMobileToolPanel(null);
+									setMobilePullNumber(null);
+								}}
 								narratorId={narratorId}
 								browserSessionCount={wsState.browserSessionCount}
 								browserVisualChange={wsState.browserVisualChange}
@@ -3936,8 +3962,10 @@ function NarratorPanelBody({
 		</PermEnterHintCtx.Provider>
 	);
 	return (
-		<AgentReferenceOpenerContext.Provider value={handleVlistViewSubagentSession}>
-			<OutlineOpenerProvider value={outlineOpener}>{body}</OutlineOpenerProvider>
-		</AgentReferenceOpenerContext.Provider>
+		<PullOpenerContext.Provider value={pullOpener}>
+			<AgentReferenceOpenerContext.Provider value={handleVlistViewSubagentSession}>
+				<OutlineOpenerProvider value={outlineOpener}>{body}</OutlineOpenerProvider>
+			</AgentReferenceOpenerContext.Provider>
+		</PullOpenerContext.Provider>
 	);
 }

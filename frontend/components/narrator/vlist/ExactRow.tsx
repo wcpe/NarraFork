@@ -274,26 +274,19 @@ export interface ExactRowProps {
 	 */
 	onUnknownHeight?: (height: number) => void;
 	/**
-	 * 整轮折叠条的**盒内预览**集合（轮首 spec 的 key）。
+	 * 读者点开做盒内预览的块（块首 spec 的 key）。
 	 *
-	 * 按 key 而不是数组下标：轮首在窗口向上增长时位置会变，下标会让预览态
-	 * 漂到别的轮上。
+	 * 默认**恒为收起**，所以这一个是唯一的展开集合，不再有反向的「显式收起」
+	 * 集合 —— 收起态高度是常量、与 live/done 无关，块结算时几何不变。
+	 *
+	 * 按 key 而不是数组下标：块首在窗口向上增长时位置会变，下标会让预览态
+	 * 漂到别的块上。
 	 */
 	roundPreviewOpen?: ReadonlySet<string>;
 	/**
-	 * 读者**显式收起**的 live 轮（轮首 spec 的 key）。
-	 *
-	 * live 轮默认展开为限高滚动框（Devin 式体验），只有读者点过收起才进这个集合。
-	 * done 轮不使用此集合 —— 它们的展开仍由 `roundPreviewOpen` 驱动。
+	 * 切换某一块的盒内预览（收起 ↔ 预览）。
 	 */
-	roundPreviewClosed?: ReadonlySet<string>;
-	/**
-	 * 切换某一轮的盒内预览（收起 ↔ 预览）。
-	 *
-	 * `mode` 决定写哪个集合：live 轮默认展开，所以「收起」要记进
-	 * `roundPreviewClosed`；done 轮默认收起，「展开」记进 `roundPreviewOpen`。
-	 */
-	onToggleRoundPreview?: (roundKey: string, mode?: "done" | "live") => void;
+	onToggleRoundPreview?: (roundKey: string) => void;
 	/** 把某一轮从预览「提升为完整行」（整轮回到内联）。 */
 	onPromoteRound?: (roundKey: string) => void;
 	/** Interrupt the narrator, stopping a running shell / MCP tool. */
@@ -452,7 +445,6 @@ export const ExactRow = memo(
 		editorSlot,
 		onUnknownHeight,
 		roundPreviewOpen,
-		roundPreviewClosed,
 		onToggleRoundPreview,
 		onPromoteRound,
 		onTerminate,
@@ -1013,17 +1005,11 @@ export const ExactRow = memo(
 				| undefined;
 			const roundKey = specData?.roundKey ?? "";
 			const folded = specData?.folded;
-			const isLiveRound = specData?.mode === "live";
-			// live 轮默认展开为限高滚动框（Devin 式现场），读者显式收起才关；
-			// done 轮维持原有两态：默认收起，读者点开才预览。
-			const isPreviewOpen = isLiveRound
-				? roundPreviewClosed?.has(roundKey) !== true
-				: roundPreviewOpen?.has(roundKey) === true;
+			// 收起是唯一的默认态，live 与 done 共用同一条读取 —— 不再按 mode 分派。
+			const isPreviewOpen = roundPreviewOpen?.has(roundKey) === true;
 			extra.roundGroupOpen = isPreviewOpen;
 			extra.onToggle =
-				roundKey && onToggleRoundPreview
-					? () => onToggleRoundPreview(roundKey, isLiveRound ? "live" : "done")
-					: undefined;
+				roundKey && onToggleRoundPreview ? () => onToggleRoundPreview(roundKey) : undefined;
 			extra.onPromote = roundKey && onPromoteRound ? () => onPromoteRound(roundKey) : undefined;
 			// 收起态不遍历、不重测、不构建子树：折叠的开销只在点开预览的那一刻发生。
 			if (isPreviewOpen && Array.isArray(folded) && folded.length > 0) {
@@ -1254,7 +1240,6 @@ export const ExactRow = memo(
 		prev.remeasureFoldedChild === next.remeasureFoldedChild &&
 		prev.registerFoldedChild === next.registerFoldedChild &&
 		prev.roundPreviewOpen === next.roundPreviewOpen &&
-		prev.roundPreviewClosed === next.roundPreviewClosed &&
 		prev.onToggleRoundPreview === next.onToggleRoundPreview &&
 		prev.onPromoteRound === next.onPromoteRound &&
 		prev.renderLabels === next.renderLabels &&

@@ -1,4 +1,5 @@
 import {
+	keepPreviousData,
 	type QueryClient,
 	skipToken,
 	type UseQueryOptions,
@@ -19,6 +20,7 @@ import {
 	type GitCommitPatch,
 } from "../../shared/git-commit-preview";
 import type { GitLineStats } from "../../shared/git-line-stats";
+import type { GithubPullsFilter } from "../../shared/github-pulls";
 import type { GitStatusPageScopeProof } from "../../shared/git-status-page";
 import type { GitWorkspaceSummary } from "../../shared/git-workspace";
 import type { GitWorkspaceSnapshot, GitWorkspaceView } from "../../shared/git-workspace-events";
@@ -1026,13 +1028,72 @@ export function useGitBranches(target: GitTarget | undefined | null, enabled = t
 }
 
 /**
+ * 一个工作区的 GitHub PR 列表（只读）。
+ *
+ * `staleTime` 与服务端的 gh 列表缓存（20s）对齐：在这个窗口内重开面板、多个组件同时读，
+ * 都不会再 spawn 一次 `gh`。
+ */
+export function useGithubPulls(
+	target: GitTarget | undefined | null,
+	options: { state?: GithubPullsFilter; enabled?: boolean } = {},
+) {
+	const qc = useQueryClient();
+	const key = gitTargetKey(target);
+	const state = options.state ?? "open";
+	return useAuthorizedGitQuery(target, {
+		queryKey: ["githubPulls", key, state],
+		queryFn: ({ signal }) =>
+			readWorkspace(
+				qc,
+				target,
+				() => api.getGithubPulls(target as GitTarget, { state }, signal),
+				true,
+				signal,
+			),
+		enabled: !REMOTE_BUILD && Boolean(target && key) && options.enabled !== false,
+		// 与服务端列表缓存（60 秒）对齐。
+		staleTime: 60_000,
+		// 切筛选时保留上一份列表，避免整块 loader 闪一下。
+		placeholderData: keepPreviousData,
+		gcTime: GIT_QUERY_GC_TIME_MS,
+		refetchOnWindowFocus: false,
+		retry: false,
+	});
+}
+
+/** 单个 PR 的详情（只读）。同一个 PR 在一个窗口内复用一次读取。 */
+export function useGithubPull(
+	target: GitTarget | undefined | null,
+	number: number | null | undefined,
+) {
+	const qc = useQueryClient();
+	const key = gitTargetKey(target);
+	return useAuthorizedGitQuery(target, {
+		queryKey: ["githubPull", key, number],
+		queryFn: ({ signal }) =>
+			readWorkspace(
+				qc,
+				target,
+				() => api.getGithubPull(target as GitTarget, number as number, signal),
+				true,
+				signal,
+			),
+		enabled: !REMOTE_BUILD && Boolean(target && key && number),
+		staleTime: 60_000,
+		placeholderData: keepPreviousData,
+		gcTime: GIT_QUERY_GC_TIME_MS,
+		refetchOnWindowFocus: false,
+		retry: false,
+	});
+}
+
+/**
  * Minimum interval between two badge refreshes (ms). `focus` and
  * `visibilitychange` co-fire on a single return gesture, and a foreground return
  * usually also triggers the WS reconnect that raises the second signal
  * milliseconds later — without the throttle one user action buys two or three
  * invalidations of the same queries.
- */
-const GIT_BADGE_REFRESH_MIN_INTERVAL_MS = 2_000;
+ */const GIT_BADGE_REFRESH_MIN_INTERVAL_MS = 2_000;
 
 /**
  * App-shell catch-up for legacy consumers and disconnected HTTP fallback only.

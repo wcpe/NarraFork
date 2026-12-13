@@ -84,6 +84,8 @@ export const ADMIN_PATHS: ReadonlySet<string> = new Set([
 	"/settings/usage",
 	"/settings/execution-log",
 	"/settings/plugins",
+	// ACP 接入配置携带本机访问凭据，与 plugins 同级的实例级能力。
+	"/settings/acp",
 	// The Dynamic Spec import's admin page (outline P2 PR 12b2).
 	"/settings/outline-import",
 ]);
@@ -144,6 +146,7 @@ const instanceItems: readonly SettingsNavItem[] = [
 	{ to: "/settings/storage", labelKey: "storageSection", Icon: IconDatabase },
 	{ to: "/settings/runtime", labelKey: "runtimeSection", Icon: IconPlayerPlay },
 	{ to: "/settings/plugins", labelKey: "pluginsSection", Icon: IconPuzzle },
+	{ to: "/settings/acp", labelKey: "acpSection", Icon: IconPlugConnected },
 	{ to: "/settings/outline-import", labelKey: "outlineImportSection", Icon: IconArrowsExchange },
 	{ to: "/settings/usage", labelKey: "usageSection", Icon: IconReceipt2 },
 	{ to: "/settings/execution-log", labelKey: "executionLogSection", Icon: IconHistory },

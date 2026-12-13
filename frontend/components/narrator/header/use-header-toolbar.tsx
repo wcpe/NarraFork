@@ -264,8 +264,9 @@ export function useHeaderToolbar(options: UseHeaderToolbarOptions): UseHeaderToo
 				case "spec":
 					toggleSpecTool();
 					return;
-				case "git":
-				case "search":
+			case "git":
+			case "pulls":
+			case "search":
 				case "browser":
 				case "userchat":
 				case "filetree":

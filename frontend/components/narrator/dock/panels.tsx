@@ -34,6 +34,7 @@ import {
 	IconFolder,
 	IconGauge,
 	IconGitBranch,
+	IconGitPullRequest,
 	IconInfoCircle,
 	IconMessages,
 	IconNotebook,
@@ -89,6 +90,7 @@ import {
 	filePanelResourceId,
 	type KnowledgePanelParams,
 	type NarratorBoundPanelParams,
+	type PullPanelParams,
 	type SubagentPanelParams,
 	type TeamItemPanelParams,
 	type TeamPanelParams,
@@ -132,6 +134,14 @@ const NarratorUserChatPanel = lazy(() =>
 	import("../../chat/NarratorUserChatPanel").then((m) => ({ default: m.NarratorUserChatPanel })),
 );
 const GitPanel = lazy(() => import("../../git/GitPanel").then((m) => ({ default: m.GitPanel })));
+const GithubPullsPanel = lazy(() =>
+	import("../pulls/GithubPullsPanel").then((m) => ({ default: m.GithubPullsPanel })),
+);
+const GithubPullDetailPanel = lazy(() =>
+	import("../pulls/GithubPullDetailPanel").then((m) => ({
+		default: m.GithubPullDetailPanel,
+	})),
+);
 const FileTreePanel = lazy(() =>
 	import("../file-tree/FileTreePanel").then((m) => ({ default: m.FileTreePanel })),
 );
@@ -718,6 +728,92 @@ export function GitDockPanel(props: IDockviewPanelProps<NarratorBoundPanelParams
 			<LazyPanelBoundary>
 				<GitPanel narratorId={narratorId} />
 			</LazyPanelBoundary>
+		</ToolPanelShell>
+	);
+}
+
+// ── GitHub pull requests ──
+export function GitPullsDockPanel(props: IDockviewPanelProps<NarratorBoundPanelParams>) {
+	const { t } = useTranslation("git");
+	const dock = useNarratorDockContext();
+	// Live context is the source of truth (see ChatDockPanel note).
+	const narratorId = dock?.narratorId ?? props.params.narratorId;
+	const icon = <IconGitPullRequest size={16} color="var(--mantine-color-dimmed)" />;
+
+	// Sync Dockview tab title with localization
+	useLayoutEffect(() => {
+		const title = t("pulls.title");
+		if (title && title !== props.api.title) {
+			props.api.setTitle(title);
+		}
+	}, [t, props.api]);
+
+	if (!narratorId) {
+		return (
+			<ToolPanelShell
+				title={t("pulls.title")}
+				icon={icon}
+				props={props}
+				subjectId="__pulls__"
+				detachKind="pulls"
+			>
+				<Center h="100%">
+					<Text size="sm" c="dimmed">
+						{t("pulls.workspaceUnavailable")}
+					</Text>
+				</Center>
+			</ToolPanelShell>
+		);
+	}
+	return (
+		<ToolPanelShell
+			title={t("pulls.title")}
+			icon={icon}
+			props={props}
+			subjectId="__pulls__"
+			detachKind="pulls"
+		>
+			<LazyPanelBoundary>
+				<GithubPullsPanel narratorId={narratorId} />
+			</LazyPanelBoundary>
+		</ToolPanelShell>
+	);
+}
+
+// ── GitHub pull request detail（多实例：一个 PR 一个面板） ──
+export function GitPullDetailDockPanel(props: IDockviewPanelProps<PullPanelParams>) {
+	const { t } = useTranslation("git");
+	const dock = useNarratorDockContext();
+	// Live context is the source of truth (see ChatDockPanel note).
+	const narratorId = dock?.narratorId ?? props.params.narratorId;
+	const pullNumber = props.params.pullNumber;
+	const icon = <IconGitPullRequest size={16} color="var(--mantine-color-dimmed)" />;
+	const title = `${t("pulls.title")} #${pullNumber}`;
+
+	// Sync Dockview tab title with localization
+	useLayoutEffect(() => {
+		if (title !== props.api.title) props.api.setTitle(title);
+	}, [title, props.api]);
+
+	return (
+		<ToolPanelShell
+			title={title}
+			icon={icon}
+			props={props}
+			subjectId={`__pull_${pullNumber}__`}
+			detachKind="pull"
+		>
+			{narratorId ? (
+				<LazyPanelBoundary>
+					<GithubPullDetailPanel narratorId={narratorId} pullNumber={pullNumber} />
+				</LazyPanelBoundary>
+			) : (
+				<Center h="100%">
+					<Text size="sm" c="dimmed">
+						{t("pulls.workspaceUnavailable")}
+					</Text>
+				</Center>
+			)}
 		</ToolPanelShell>
 	);
 }
@@ -1568,6 +1664,8 @@ export const narratorDockComponents: Record<
 	file: FileDockPanel,
 	knowledge: KnowledgeDockPanel,
 	outline: OutlineDockPanel,
+	pulls: GitPullsDockPanel,
+	pull: GitPullDetailDockPanel,
 	"team-attention": TeamAttentionDockPanel,
 	"team-work": TeamWorkDockPanel,
 	"team-activity": TeamActivityDockPanel,

@@ -29,27 +29,31 @@ import { IconChevronRight } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	ROUND_DONE_PREVIEW_MAX_HEIGHT,
+	ROUND_LIVE_PREVIEW_MAX_HEIGHT,
+	roundGroupHeaderHeight,
+} from "../measure/measure-round-group";
 
 /**
- * 展开态预览体的高度上界（px）。
+ * 展开态预览体的固定高度（px）—— 两种形态都由测量端定义，渲染端复用同一对
+ * 常量，避免差几个像素导致「展开后又被拉一下」的重排。
  *
  * 选 ~13 行工具行：足够看出一轮用了哪些工具、卡在哪，又不至于把后续内容全推走。
  * 不跟随行距设置：这是「一屏能看多少」的取舍，而不是排版参数。
  */
-export const ROUND_FOLD_PREVIEW_MAX_HEIGHT = 260;
+export const ROUND_FOLD_PREVIEW_MAX_HEIGHT = ROUND_DONE_PREVIEW_MAX_HEIGHT;
 
 /**
- * 进行中轮（限高窗口）的高度上界（px）。
+ * 进行中轮的固定窗口高度（px）。
  *
  * 与已完成轮的 260 是两回事，但**不是**「越大越好」：这个窗口是读者正盯着看的
  * 工作现场，给太高就会把输入框和后续内容一并挤出屏幕，反而失去「限高」的意义。
  * 240 ≈ 12 行工具行：够看清当前在跑什么、以及它上一步做了什么，又保证一屏里
  * 还留得住别的东西。
  *
- * 与 `measure-round-group` 的 `ROUND_LIVE_PREVIEW_MAX_HEIGHT` 必须一致 ——
- * 这里只是渲染值，那边是测量契约。
+ * 已从测量端导入（见文件顶部的 import），两边永远同源。
  */
-const ROUND_LIVE_PREVIEW_MAX_HEIGHT = 240;
 
 export type RoundGroupRenderData = {
 	/** 已拼好的标题（"已处理 2m 14s"）。 */
@@ -145,7 +149,12 @@ export function RenderRoundGroup({
 			suppressFollowOnceRef.current = false;
 			return;
 		}
-		el.scrollTop = el.scrollHeight;
+		// 只在确实需要下移时赋值：无条件的 `scrollTop = scrollHeight` 即使高度没变
+		// 也会派发 scroll 事件，而 onScroll 会更新 pinned 状态、触发重渲染，等于
+		// 把「渲染 → 滚动 → 状态 → 渲染」接成一个自激循环。差值判断把它断开。
+		const target = el.scrollHeight;
+		if (Math.abs(el.scrollTop + el.clientHeight - target) < 1) return;
+		el.scrollTop = target;
 	});
 	/**
 	 * 框内发生了什么交互 —— 目前只用来判断「这一下会不会改变高度」。
@@ -170,8 +179,30 @@ export function RenderRoundGroup({
 		const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
 		pinnedToBottomRef.current = distanceToBottom <= 8;
 	};
+	/*
+	 * 收起态高度必须**由测量端的常量直接给定**，不能交给浏览器排版结果。
+	 *
+	 * 这条是踩过坑才写下的：渲染层用 `inline-flex` + 文本行高，浏览器算出来的
+	 * 高度取决于字体度量（12px 字号下文本行盒 15px、line-height 18.6px、flex
+	 * 拉伸到 18px……），而测量端用的是 `12 × 1.68` 这类算术模型。两套模型给出的
+	 * 数永远对不齐，而且差额**随读者的字号/行距设置变化** —— 虚拟列表按测量值
+	 * 排版、实际按渲染值占位，累计误差就是滚动与重排时的轻微晃动。
+	 *
+	 * 修法：根 div 与按钮都显式 `height: headerHeight`。于是渲染高度**就是**测量
+	 * 高度，两者在定义上相等，不存在需要对齐的算术差额。呼吸点是绝对定位，
+	 * 两种 mode 走完全同一条高度路径。
+	 */
+	const headerHeight = roundGroupHeaderHeight();
 	return (
-		<div style={{ paddingBottom: open ? 4 : 0 }} data-round-group-mode={data.mode ?? "done"}>
+		<div
+			style={{
+				paddingBottom: open ? 4 : 0,
+				lineHeight: 0,
+				display: "block",
+				height: open ? undefined : headerHeight,
+			}}
+			data-round-group-mode={data.mode ?? "done"}
+		>
 			<button
 				type="button"
 				onClick={onToggle}
@@ -190,7 +221,10 @@ export function RenderRoundGroup({
 					alignItems: "center",
 					gap: 4,
 					maxWidth: "100%",
-					padding: "1px 4px",
+					// 高度直接取自测量端常量：渲染值 == 测量值，虚拟列表与 DOM 不会分叉。
+					height: headerHeight,
+					boxSizing: "border-box",
+					padding: `0 4px`,
 					margin: "0 -4px",
 					border: "none",
 					background: "transparent",
@@ -199,24 +233,41 @@ export function RenderRoundGroup({
 					color: "var(--mantine-color-dimmed)",
 					fontSize: "var(--mantine-font-size-xs)",
 					lineHeight: 1.5,
+					// 呼吸点是绝对定位的（见下），这里给它让出固定的左内边距。
+					// 两种形态都留同样的左内边距 → 行高与行宽都不随 mode 变化。
+					position: "relative",
+					paddingLeft: 14,
 				}}
 			>
-				{/* 进行中的轮：前置一个呼吸点，让「还在跑」这件事在收起态也一眼可见 ——
-				    时间数字本身是静默的，静止的数字看起来像已经结束了。 */}
-				{isLive ? (
-					<span
-						aria-hidden
-						data-round-group-live-dot
-						style={{
-							width: 6,
-							height: 6,
-							borderRadius: "50%",
-							background: "var(--mantine-color-blue-5)",
-							flexShrink: 0,
-							animation: "pulse-dot 1.6s ease-in-out infinite",
-						}}
-					/>
-				) : null}
+			{/* 进行中的轮：前置一个呼吸点，让「还在跑」这件事在收起态也一眼可见 ——
+			    时间数字本身是静默的，静止的数字看起来像已经结束了。
+
+			    ⚠️ 它**必须完全不占据行高**：`measureRoundGroup` 把收起态高度算成
+			    一个与 mode 无关的常量（`roundGroupHeaderHeight()`），而这里若让
+			    6px 的点参与行盒，live 行就会比 done 行高几像素 —— 块从 live 结算
+			    成 done 时整行**向上跳一下**，读者看到的就是「收回去」的拉扯。
+
+			    做法：绝对定位脱离行盒 + 给标题让出固定 10px 左内边距。这样两种
+			    形态的行高完全一致，与测量端严格对齐。 */}
+			{isLive ? (
+				<span
+					aria-hidden
+					data-round-group-live-dot
+					style={{
+						position: "absolute",
+						left: 4,
+						top: "50%",
+						transform: "translateY(-50%)",
+						width: 6,
+						height: 6,
+						borderRadius: "50%",
+						background: "var(--mantine-color-blue-5)",
+						flexShrink: 0,
+						pointerEvents: "none",
+						animation: "pulse-dot 1.6s ease-in-out infinite",
+					}}
+				/>
+			) : null}
 				<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
 					{data.title}
 				</span>
@@ -243,18 +294,29 @@ export function RenderRoundGroup({
 							borderTop: "1px solid var(--mantine-color-dark-4)",
 						}}
 					>
-						{/* 限高 + 内部滚动。
-						   展开态的几何由实测回填（round-fold-heights），这里给一个上界，
-						   让「一轮几十步」不会把整屏顶掉。限高在**外层容器**上生效，
-						   实测读到的就是滚动容器的固定尺寸，因此与回填不冲突。
+						{/* 固定高度的滚动窗口（chunk 式）。
+						   这里用 `height` 而不是 `maxHeight`：`maxHeight` 会让窗口随内容
+						   从「不足」长到「封顶」，窗口尺寸本身在变，读者眼里就是「展开又在
+						   缩放」。固定高度让窗口从第一帧起就是最终大小，内容只在框内滚动，
+						   整页几何一次定死、不再重排 —— 这才是稳定的观感。
 						   `overscrollBehavior: contain` 防止滚到底后继续带动整页。 */}
 						<div
 							ref={previewScrollRef}
 							onScroll={handlePreviewScroll}
 							onClickCapture={handlePreviewInteraction}
 							style={{
-								maxHeight: previewMaxHeight,
-								overflowY: "auto",
+								height: previewMaxHeight,
+								flexShrink: 0,
+								// 竖向恒留滚动条槽位（`scroll` + `stable` gutter）而不是 `auto`：
+								// `auto` 会在内容刚好越过上限时**动态出现/消失**滚动条，宽度随之
+								// 变化 15px，正文重新换行、行数变化、ResizeObserver 又上报新高度，
+								// 形成「量→重排→再量」的循环 —— 表现为整块不停地收缩展开闪烁。
+								// `scroll` 让槽位永远占着，宽度恒定，测量一次就稳定。
+								overflowY: "scroll",
+								scrollbarGutter: "stable",
+								// 内容都是 markdown / 卡片，本来就按宽度换行；横向滚动条只会
+								// 在亚像素取整时冒出来划一道，纯属噪音，直接禁掉。
+								overflowX: "hidden",
 								overscrollBehavior: "contain",
 								paddingRight: 4,
 							}}

@@ -28,11 +28,14 @@ describe("live 限高窗口：高度上界", () => {
 		expect(MEASURE_LIVE_MAX).toBeGreaterThanOrEqual(200);
 	});
 
-	it("渲染值与测量契约是同一个数（两处各写一份，必须对齐）", async () => {
+	it("渲染值直接复用测量端常量（不再两处各写一份字面量）", async () => {
 		const source = await readRenderSource();
-		// 渲染层不 import 测量常量（那边是测量契约、这边是渲染值），所以只能
-		// 断言字面量一致。写成模板串比手写数字更耐改：改了上面那个常量，这里会红。
-		expect(source).toContain(`const ROUND_LIVE_PREVIEW_MAX_HEIGHT = ${MEASURE_LIVE_MAX};`);
+		// 渲染层从测量端 import 这对常量，所以两边在编译期就是同一个数 ——
+		// 比过去「各写一份、靠断言对齐」更强：改了一边另一边自动跟上，不可能漂移。
+		expect(source).toContain("ROUND_LIVE_PREVIEW_MAX_HEIGHT");
+		expect(source).toContain("from \"../measure/measure-round-group\"");
+		// 反例守卫：不要再出现本地字面量同名定义。
+		expect(source).not.toMatch(/const\s+ROUND_LIVE_PREVIEW_MAX_HEIGHT\s*=\s*\d/);
 	});
 });
 

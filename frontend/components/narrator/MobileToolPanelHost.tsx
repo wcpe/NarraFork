@@ -39,6 +39,12 @@ import {
 import type { ScrollToMessageFn } from "./message/message-list-handle";
 
 const GitPanel = lazy(() => import("../git/GitPanel").then((m) => ({ default: m.GitPanel })));
+const GithubPullsPanel = lazy(() =>
+	import("./pulls/GithubPullsPanel").then((m) => ({ default: m.GithubPullsPanel })),
+);
+const GithubPullDetailPanel = lazy(() =>
+	import("./pulls/GithubPullDetailPanel").then((m) => ({ default: m.GithubPullDetailPanel })),
+);
 const NarratorSearchPanel = lazy(() =>
 	import("./NarratorSearchPanel").then((m) => ({ default: m.NarratorSearchPanel })),
 );
@@ -71,6 +77,7 @@ const TeamMobilePanel = lazy(() =>
  */
 export type MobileToolPanelKind =
 	| "git"
+	| "pulls"
 	| "search"
 	| "browser"
 	| "userchat"
@@ -147,6 +154,11 @@ function CommunicationMobilePanel({
 export interface MobileToolPanelHostProps {
 	/** Which panel to show; null closes the drawer. */
 	kind: MobileToolPanelKind | null;
+	/**
+	 * 一个 PR 的详情抽屉。非空时优先于 `kind`：详情是「点了才来的」目的地，
+	 * 不该被上一次打开的工具面板挡住。
+	 */
+	pullNumber?: number | null;
 	onClose: () => void;
 	narratorId: string;
 	/** Live browser session count, forwarded so the panel matches the dock's props. */
@@ -177,11 +189,13 @@ export function MobileToolPanelHost({
 	onJumpToMessage,
 	onForwardToNarrator,
 	onOpenFile,
+	pullNumber = null,
 }: MobileToolPanelHostProps) {
 	const { t } = useTranslation("narrator");
 	const { t: tGit } = useTranslation("git");
 	const { t: tChat } = useTranslation("chat");
-	useMobileDrawerHistory(kind !== null, onClose);
+	const pullOpen = pullNumber !== null;
+	useMobileDrawerHistory(pullOpen || kind !== null, onClose);
 	const navigate = useNavigate();
 	const teamSummary = useTeamSessionState()?.summary;
 	const teamWaiting = teamWaitingCount(teamSummary);
@@ -191,8 +205,9 @@ export function MobileToolPanelHost({
 			teamSummary.columnCounts.review
 		: 0;
 
-	const title =
-		kind === "git"
+	const title = pullOpen
+		? `${tGit("pulls.title")} #${pullNumber}`
+		: kind === "git"
 			? tGit("panel.title")
 			: kind === "search"
 				? t("search.title")
@@ -216,11 +231,13 @@ export function MobileToolPanelHost({
 												: t("teamSession.work")
 											: kind === "team-activity"
 												? t("teamSession.activity")
-												: "";
+												: kind === "pulls"
+													? tGit("pulls.title")
+													: "";
 
 	return (
 		<Drawer
-			opened={kind !== null}
+			opened={pullOpen || kind !== null}
 			onClose={onClose}
 			position="right"
 			size="100%"
@@ -235,10 +252,24 @@ export function MobileToolPanelHost({
 			{/* Mount only the active panel: these are live surfaces (a browser session,
 			    a chat room subscription), so keeping the inactive ones mounted would hold
 			    subscriptions open for panels the reader closed. */}
-			{kind === "git" ? (
+			{pullOpen ? (
+				<Box style={{ height: "100%" }}>
+					<PanelBoundary>
+						<GithubPullDetailPanel narratorId={narratorId} pullNumber={pullNumber as number} />
+					</PanelBoundary>
+				</Box>
+			) : null}
+			{pullOpen ? null : kind === "git" ? (
 				<Box style={{ height: "100%" }}>
 					<PanelBoundary>
 						<GitPanel narratorId={narratorId} />
+					</PanelBoundary>
+				</Box>
+			) : null}
+			{kind === "pulls" ? (
+				<Box style={{ height: "100%" }}>
+					<PanelBoundary>
+						<GithubPullsPanel narratorId={narratorId} />
 					</PanelBoundary>
 				</Box>
 			) : null}

@@ -1078,16 +1078,15 @@ export const PretextExactMessageList = memo(
 			 * 两级展开的第一级：内容在折叠条盒子里渲染，高度靠实测覆盖。
 			 * 第二级（pinned）见 `roundPinnedOpen`。
 			 */
-			const [roundPreviewOpen, setRoundPreviewOpen] = useState<ReadonlySet<string>>(
-				() => new Set(),
-			);
 			/**
-			 * 读者**显式收起**的 live 轮（轮首 spec 的 key）。
+			 * 已由读者点开做盒内预览的块（按块首 spec 的 key）。
 			 *
-			 * live 轮默认展开为限高滚动框（Devin 式体验），「收起」是例外，所以要单独
-			 * 记这个反向集合；done 轮不使用它 —— 它们的展开仍由 `roundPreviewOpen` 驱动。
+			 * 默认**恒为收起**：收起态高度是常量、与 live/done 无关，所以块结算时
+			 * 几何不变。这里只记读者的**正向**展开动作 —— 过去还有一个
+			 * `roundPreviewClosed` 反向集合给「live 默认展开」用，那是同一块在两种
+			 * 默认态之间反复切换的载体，已随 chunk 重构一并移除。
 			 */
-			const [roundPreviewClosed, setRoundPreviewClosed] = useState<ReadonlySet<string>>(
+			const [roundPreviewOpen, setRoundPreviewOpen] = useState<ReadonlySet<string>>(
 				() => new Set(),
 			);
 			/**
@@ -1101,24 +1100,13 @@ export const PretextExactMessageList = memo(
 			// biome-ignore lint/correctness/useExhaustiveDependencies: narratorId is the switch signal
 			useEffect(() => {
 				setRoundPreviewOpen(new Set());
-				setRoundPreviewClosed(new Set());
 				setRoundPinnedOpen(new Set());
 				foldedChildMetaRef.current.clear();
 			}, [narratorId]);
-			const onToggleRoundPreview = useCallback((roundKey: string, mode: "done" | "live" = "done") => {
+			const onToggleRoundPreview = useCallback((roundKey: string) => {
 				if (!roundKey) return;
-				// live 轮默认展开，所以「点一下」要记的是反向的显式收起；done 轮默认收起，
-				// 记的仍是正向的显式预览。两个集合互不通用 —— 同一轮从 live 结算成 done 后，
-				// 读者此前的「收起」不该让它永远消失，而该让它回到 done 的默认收起态。
-				if (mode === "live") {
-					setRoundPreviewClosed((prev) => {
-						const next = new Set(prev);
-						if (next.has(roundKey)) next.delete(roundKey);
-						else next.add(roundKey);
-						return next;
-					});
-					return;
-				}
+				// 收起态是唯一的默认态，所以「点一下」始终是正向的展开/收起切换，
+				// 不再需要按 mode 分派到两个相反的集合。
 				setRoundPreviewOpen((prev) => {
 					const next = new Set(prev);
 					if (next.has(roundKey)) next.delete(roundKey);
@@ -1128,16 +1116,9 @@ export const PretextExactMessageList = memo(
 			}, []);
 			const onPromoteRound = useCallback((roundKey: string) => {
 				if (!roundKey) return;
-				// 提升时顺带退出预览/收起：否则重建后这一轮虽然内联了，残留的预览记录会
-				// 让它在将来又被折回去时直接以预览态出现；残留的显式收起也会让 live 轮
-				// 重新折起时直接合上，读者完全不知道为什么窗口不见了。
+				// 提升时顺带退出预览：否则重建后这一块虽然内联了，残留的预览记录会
+				// 让它在将来又被折回去时直接以预览态出现。
 				setRoundPreviewOpen((prev) => {
-					if (!prev.has(roundKey)) return prev;
-					const next = new Set(prev);
-					next.delete(roundKey);
-					return next;
-				});
-				setRoundPreviewClosed((prev) => {
 					if (!prev.has(roundKey)) return prev;
 					const next = new Set(prev);
 					next.delete(roundKey);
@@ -1160,7 +1141,6 @@ export const PretextExactMessageList = memo(
 					isSubagent,
 					expandedRoundKeys: roundPinnedOpen,
 					previewRoundKeys: roundPreviewOpen,
-					closedRoundKeys: roundPreviewClosed,
 					isLiveSpec: (spec: {
 						kind?: string;
 						key?: string;
@@ -1206,12 +1186,16 @@ export const PretextExactMessageList = memo(
 					}: {
 						durationMs: number | undefined;
 						tokens: number | undefined;
+						headSpec: ElementSpec | undefined;
 						mode: "done" | "live";
 						liveSpecs: readonly unknown[];
 					}) => {
-						// 进行中的轮：报「正在处理 17m 6s · 正在跑测试」。
+						// 进行中的块：报「正在处理 17m 6s · 正在跑测试」，**恒为一行**。
 						// 阶段短语在这里就地推导（纯函数、零模型调用），样本直接取自
 						// 被折的过程元素 —— 不需要把整个 WS 工具流穿过三层传进来。
+						//
+						// 动作短语并进标题而不是另起一行：收起态必须是一行常量高度，
+						// 否则文字变长会撑高收起态，重新引入抖动。
 						if (mode === "live") {
 							const phrase = describeTurnProgress(
 								toProgressSamples(liveSpecs),
@@ -1227,7 +1211,6 @@ export const PretextExactMessageList = memo(
 				isSubagent,
 				roundPinnedOpen,
 				roundPreviewOpen,
-				roundPreviewClosed,
 				roundUsageByMessageId,
 				t,
 			],
@@ -6010,9 +5993,8 @@ export const PretextExactMessageList = memo(
 						onUnknownHeight: isDynamicRow
 							? getUnknownHeightReporter(item.spec.key, item.contentWidth ?? contentWidth)
 							: undefined,
-						// 整轮折叠条的两级展开（见 ExactRowProps 的对应说明）。
+						// 折叠块的两级展开（见 ExactRowProps 的对应说明）。
 						roundPreviewOpen,
-						roundPreviewClosed,
 						onToggleRoundPreview,
 						onPromoteRound,
 						onResumeSubagentRecovery: handleResumeSubagentRecovery,

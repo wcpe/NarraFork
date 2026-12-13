@@ -82,6 +82,29 @@ export const narratorHandleSchema = z
 		message: "handle must start with a letter or digit and contain only letters, digits, _ or -",
 	});
 
+/**
+ * 随会话创建一起声明的 MCP server。
+ *
+ * 与实例设置里的条目同形，但 id 由调用方给：编辑器（ACP）用自己那边的名字，
+ * 便于它在同一会话里回指某个 server。写入设置时会加前缀避免与手工配置撞号。
+ */
+export const createMcpServerSchema = z
+	.object({
+		/** 调用方侧的名字，会话内唯一。 */
+		name: z.string().trim().min(1).max(128),
+		/** stdio：可执行文件；与 url 二选一。 */
+		command: z.string().trim().min(1).max(4096).optional(),
+		args: z.array(z.string().max(4096)).max(64).optional(),
+		env: z.record(z.string(), z.string().max(16384)).optional(),
+		cwd: z.string().trim().min(1).max(4096).optional(),
+		/** http/sse：服务地址。 */
+		url: z.string().trim().min(1).max(4096).optional(),
+		headers: z.record(z.string(), z.string().max(16384)).optional(),
+	})
+	.refine((value) => Boolean(value.command) || Boolean(value.url), {
+		message: "MCP server must declare either command (stdio) or url (http/sse)",
+	});
+
 export const createNarratorSchema = z.object({
 	/** 自定义会话标题；留空（或不传）时由首条消息自动命名。 */
 	title: z.string().trim().min(1).max(200).optional(),
@@ -92,6 +115,13 @@ export const createNarratorSchema = z.object({
 	permissionMode: permissionModeSchema.optional(),
 	startInPlanMode: z.boolean().optional(),
 	cwd: z.string().min(1).max(4096).optional(),
+	/**
+	 * 随会话一起启用的 MCP server。
+	 *
+	 * 这些 server 会被写进实例设置（按 id 去重），并在本会话的 `enabledTools`
+	 * 里标记为启用——因此只对这个会话生效，其它会话看不到它们。
+	 */
+	mcpServers: z.array(createMcpServerSchema).max(32).optional(),
 	/**
 	 * Execution device the session starts on. Null/"local" (and omission) mean the
 	 * NarraFork server; a remote id must be one the caller can see and that is online,

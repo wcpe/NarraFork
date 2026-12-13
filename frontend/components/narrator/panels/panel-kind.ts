@@ -69,6 +69,8 @@ export type PanelKind =
 	| "file"
 	| "knowledge"
 	| "outline"
+	| "pulls"
+	| "pull"
 	| "team-attention"
 	| "team-work"
 	| "team-activity"
@@ -86,7 +88,15 @@ export type PanelKind =
  */
 export type ResourcePanelKind = Exclude<
 	PanelKind,
-	"chat" | "subagent" | "file" | "knowledge" | "outline" | "team-item" | "webview" | "plugin"
+	| "chat"
+	| "subagent"
+	| "file"
+	| "pull"
+	| "knowledge"
+	| "outline"
+	| "team-item"
+	| "webview"
+	| "plugin"
 >;
 
 /**
@@ -95,7 +105,7 @@ export type ResourcePanelKind = Exclude<
  * here is only a serialization hint (see `stripIdentityFromLayout`).
  */
 export interface NarratorBoundPanelParams {
-	panelType: Exclude<PanelKind, "subagent" | "webview">;
+	panelType: Exclude<PanelKind, "subagent" | "webview" | "pull">;
 	narratorId: string;
 }
 
@@ -159,8 +169,7 @@ export interface FileOpenOptions {
 	highlightRequestId?: string;
 }
 
-export interface FilePanelParams extends FileOpenOptions {
-	panelType: "file";
+export interface FilePanelParams extends FileOpenOptions {	panelType: "file";
 	/** Panel-local loading consent; never part of the resource/deduplication identity. */
 	largeFileConfirmed?: boolean;
 	/** Absolute path of the file being viewed. */
@@ -169,6 +178,31 @@ export interface FilePanelParams extends FileOpenOptions {
 	fileName?: string;
 	/** Owning root narrator cluster (required by workspace surfaces). */
 	hostNarratorId?: string;
+}
+
+/**
+ * 一个 GitHub PR 的详情面板。
+ *
+ * 多实例：一个 PR 一个面板（与 `file` 同一语义），面板 id 由编号决定，
+ * 因此重复点同一个链接只会聚焦已打开的那一个。
+ */
+export interface PullPanelParams {
+	panelType: "pull";
+	/** 归属的 narrator：详情读取按它的 Git 工作区解析仓库。 */
+	narratorId: string;
+	/** PR 编号，同时决定面板 id。 */
+	pullNumber: number;
+	/** 来源链接里的仓库信息，仅用于标题与跨仓库提示。 */
+	pullHost?: string;
+	pullOwner?: string;
+	pullRepo?: string;
+	/** Owning root narrator cluster (required by workspace surfaces). */
+	hostNarratorId?: string;
+}
+
+/** PR 详情面板的稳定 id：同一 narrator 面上一个 PR 只有一个。 */
+export function pullPanelId(narratorId: string, pullNumber: number): string {
+	return `ndock-pull-${narratorId}-${pullNumber}`;
 }
 
 /** Use the shared dirname grammar on raw target paths; POSIX backslashes are filename bytes. */
@@ -351,6 +385,8 @@ export const PANEL_COMPONENT: Record<PanelKind, string> = {
 	file: "file",
 	knowledge: "knowledge",
 	outline: "outline",
+	pulls: "pulls",
+	pull: "pull",
 	"team-attention": "team-attention",
 	"team-work": "team-work",
 	"team-activity": "team-activity",
@@ -386,6 +422,8 @@ export const PANEL_DEFAULT_TITLE: Record<PanelKind, string> = {
 	file: "File",
 	knowledge: "Knowledge",
 	outline: "Outline",
+	pulls: "Pull requests",
+	pull: "Pull request",
 	"team-attention": "Needs you",
 	"team-work": "Work",
 	"team-activity": "Activity",

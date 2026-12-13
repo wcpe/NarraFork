@@ -29,6 +29,7 @@
  */
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { GithubPullChecksState, GithubPullDetail, GithubPullSummary } from "@shared/github-pulls";
 import type { TeamPrMergeMethod } from "@shared/project-teams";
 import { z } from "zod";
 import { cleanGitEnv } from "../../lib/git-exec-hardening";
@@ -463,6 +464,204 @@ export async function ghPrList(
 	return parseJson(listSchema, result.stdout, "pr list").filter(
 		(entry) => entry.headRefName === branch && entry.isCrossRepository !== true,
 	);
+}
+
+/** PR 标题的长度上限：足够容纳真实标题，同时避免异常长的输出进入界面。 */
+const PR_TITLE_MAX = 2_000;
+/** 一次仓库级列表最多拉取的 PR 条数（gh 自身上限是 100）。 */
+const PR_LIST_MAX = 100;
+
+const rollupEntrySchema = z.object({
+	status: z.string().max(64).optional(),
+	conclusion: z.string().max(64).nullable().optional(),
+	state: z.string().max(64).optional(),
+});
+
+/**
+ * statusCheckRollup 的形状随检查类型而变（CheckRun 用 status/conclusion，StatusContext 用
+ * state），所以按宽松对象解析，无法识别时整体退化为 null 而不是让列表失败。
+ */
+const rollupSchema = z.array(rollupEntrySchema).max(500).optional().catch(undefined);
+
+const repoPrSchema = z.array(
+	z.object({
+		number: z.number().int().positive(),
+		url: urlSchema,
+		title: z.string().max(PR_TITLE_MAX).catch(""),
+		state: stateSchema,
+		isDraft: z.boolean().catch(false),
+		headRefName: z.string().max(BRANCH_MAX),
+		baseRefName: z.string().max(BRANCH_MAX),
+		author: z.object({ login: z.string().max(100).catch("") }).nullable().catch(null),
+		updatedAt: z.string().max(64).catch(""),
+		reviewDecision: z.string().max(64).nullable().catch(null),
+		isCrossRepository: z.boolean().optional(),
+		statusCheckRollup: rollupSchema,
+	}),
+);
+
+type RawRepoPr = z.infer<typeof repoPrSchema>[number];
+
+const FAILING_CONCLUSIONS = new Set([
+	"FAILURE",
+	"TIMED_OUT",
+	"CANCELLED",
+	"ACTION_REQUIRED",
+	"STARTUP_FAILURE",
+]);
+
+/**
+ * 把 statusCheckRollup 归并成一个状态：只要有一项失败就是 failure，否则只要有一项未完成
+ * 就是 pending，全部完成且无一失败才是 success，没有检查时为 null。
+ */
+function checksStateOf(rollup: RawRepoPr["statusCheckRollup"]): GithubPullChecksState | null {
+	if (!rollup || rollup.length === 0) return null;
+	let pending = false;
+	for (const entry of rollup) {
+		const conclusion = entry.conclusion ?? null;
+		const state = entry.state?.toUpperCase();
+		if (
+			(conclusion && FAILING_CONCLUSIONS.has(conclusion.toUpperCase())) ||
+			state === "FAILURE" ||
+			state === "ERROR"
+		) {
+			return "failure";
+		}
+		if (state === "PENDING" || state === "EXPECTED" || entry.status !== "COMPLETED") pending = true;
+	}
+	return pending ? "pending" : "success";
+}
+
+/**
+ * 整个仓库的 pull request，按 gh 的默认顺序（最近更新在前）。
+ *
+ * 与 `ghPrList` 的区别：那个只回答「这个分支有没有 PR」，字段集也只为合并服务；这里服务
+ * 侧边栏列表，因此多带 title/author/updatedAt/reviewDecision/检查状态。
+ *
+ * 传 `head` 时只取该分支的 PR，并像 `ghPrList` 一样排除同名的 fork 分支。
+ */
+export async function ghPrListRepo(
+	target: GhRepo,
+	options: { state: "open" | "closed" | "all"; limit: number; head?: string },
+	signal?: AbortSignal,
+): Promise<GithubPullSummary[]> {
+	const limit = Math.min(Math.max(1, Math.trunc(options.limit)), PR_LIST_MAX);
+	const args = [
+		"pr",
+		"list",
+		"-R",
+		repoArg(target),
+		`--state=${options.state}`,
+		`--limit=${limit}`,
+	];
+	if (options.head !== undefined) args.push(`--head=${branchArg(options.head)}`);
+	args.push(
+		"--json",
+		"number,url,title,state,isDraft,headRefName,baseRefName,author,updatedAt," +
+			"reviewDecision,isCrossRepository,statusCheckRollup",
+	);
+	const result = await runGh(args, {
+		timeout: PR_LIST_TIMEOUT_MS,
+		maxOutputBytes: PR_CHECKS_BYTES,
+		signal,
+	});
+	const head = options.head;
+	return parseJson(repoPrSchema, result.stdout, "pr list")
+		.filter(
+			(entry) =>
+				head === undefined || (entry.headRefName === head && entry.isCrossRepository !== true),
+		)
+		.map((entry) => ({
+			number: entry.number,
+			url: entry.url,
+			title: entry.title,
+			state: entry.state,
+			isDraft: entry.isDraft,
+			headRefName: entry.headRefName,
+			baseRefName: entry.baseRefName,
+			author: entry.author?.login || null,
+			updatedAt: entry.updatedAt,
+			// gh 在没有评审要求时会给空串；界面只该看到 null。
+			reviewDecision: entry.reviewDecision || null,
+			checks: checksStateOf(entry.statusCheckRollup),
+		}));
+}
+
+/** PR 正文的长度上限：足够容纳真实描述，同时不让一个异常大的 body 撑爆响应。 */
+const PR_BODY_MAX = 20_000;
+
+const detailSchema = z.object({
+	number: z.number().int().positive(),
+	url: urlSchema,
+	title: z.string().max(PR_TITLE_MAX).catch(""),
+	body: z.string().max(PR_BODY_MAX).catch(""),
+	state: stateSchema,
+	isDraft: z.boolean().catch(false),
+	author: z.object({ login: z.string().max(100).catch("") }).nullable().catch(null),
+	createdAt: z.string().max(64).catch(""),
+	updatedAt: z.string().max(64).catch(""),
+	headRefName: z.string().max(BRANCH_MAX).catch(""),
+	baseRefName: z.string().max(BRANCH_MAX).catch(""),
+	additions: z.number().int().min(0).catch(0),
+	deletions: z.number().int().min(0).catch(0),
+	changedFiles: z.number().int().min(0).catch(0),
+	reviewDecision: z.string().max(64).nullable().catch(null),
+	mergeable: z.string().max(32).nullable().catch(null),
+	mergedAt: z.string().max(64).nullable().catch(null),
+	labels: z
+		.array(z.object({ name: z.string().max(200).catch("") }))
+		.max(100)
+		.optional()
+		.catch(undefined),
+	statusCheckRollup: rollupSchema,
+});
+
+/**
+ * 单个 pull request 的详情（只读）。
+ *
+ * 刻意不请求 `comments`：评论是不可信长文本，体积与渲染策略都需要单独设计，属于后续批次。
+ */
+export async function ghPrDetail(
+	target: GhRepo,
+	pr: number,
+	signal?: AbortSignal,
+): Promise<GithubPullDetail> {
+	const result = await runGh(
+		[
+			"pr",
+			"view",
+			numberArg(pr),
+			"-R",
+			repoArg(target),
+			"--json",
+			"number,url,title,body,state,isDraft,author,createdAt,updatedAt,headRefName," +
+				"baseRefName,additions,deletions,changedFiles,reviewDecision,mergeable,mergedAt," +
+				"labels,statusCheckRollup",
+		],
+		{ timeout: PR_LIST_TIMEOUT_MS, maxOutputBytes: PR_CHECKS_BYTES, signal },
+	);
+	const detail = parseJson(detailSchema, result.stdout, "pr view");
+	return {
+		number: detail.number,
+		url: detail.url,
+		title: detail.title,
+		body: detail.body,
+		state: detail.state,
+		isDraft: detail.isDraft,
+		author: detail.author?.login ?? null,
+		createdAt: detail.createdAt,
+		updatedAt: detail.updatedAt,
+		headRefName: detail.headRefName,
+		baseRefName: detail.baseRefName,
+		additions: detail.additions,
+		deletions: detail.deletions,
+		changedFiles: detail.changedFiles,
+		reviewDecision: detail.reviewDecision,
+		mergeable: detail.mergeable,
+		mergedAt: detail.mergedAt,
+		labels: (detail.labels ?? []).map((label) => label.name),
+		checks: checksStateOf(detail.statusCheckRollup),
+	};
 }
 
 /** The number in a pull request URL of this repository, or null. */

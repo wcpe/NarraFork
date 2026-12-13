@@ -3,6 +3,7 @@ import {
 	markdownLinkTargetProps,
 } from "@frontend/lib/markdown-anchor-scroll";
 import { isAgentReference, parseAgentReference } from "@shared/agent-reference";
+import { parseGithubPullMarker } from "@shared/github-pr-link";
 import {
 	fileLinkLineSuffix,
 	filePathFromHref,
@@ -15,6 +16,7 @@ import type { ComponentPropsWithoutRef } from "react";
 import { isOutlineReferenceHref } from "../../../lib/outline-href";
 import { useOutlineLinkProps } from "../../../lib/outline-opener";
 import { useFileReferenceScope } from "../composer/FileReferenceScope";
+import { GithubPullLink } from "../pulls/GithubPullLink";
 import { AgentReferenceLink } from "./AgentReferenceLink";
 
 /** Shared by flowing markdown and every measured visual fragment of a vlist link. */
@@ -75,6 +77,20 @@ export function MarkdownLink({
 			<span className={className?.replace(/\bis-link\b/g, "").trim()} style={style}>
 				{children}
 			</span>
+		);
+	}
+	// 从消息里识别出的 GitHub PR 链接：交给侧边栏处理，其它位置自动退化为普通外链。
+	const pull = parseGithubPullMarker(href);
+	if (pull) {
+		return (
+			<GithubPullLink
+				pull={pull}
+				className={linkClassName ?? className}
+				style={style}
+				title={title}
+			>
+				{children}
+			</GithubPullLink>
 		);
 	}
 	const target = fileTargetFromHref(href, scope.context);

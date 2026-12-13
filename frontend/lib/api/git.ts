@@ -17,6 +17,7 @@ import type {
 	GitStatusPageStatsResponse,
 } from "@shared/git-status-page";
 import type { GitWorkspace } from "@shared/git-workspace";
+import type { GithubPullDetailResponse, GithubPullsFilter, GithubPullsResponse } from "@shared/github-pulls";
 import type {
 	WorktreeCreateRequest,
 	WorktreeCreateResult,
@@ -181,6 +182,31 @@ export const gitApi = {
 	/** Full branch listing: local, remote-tracking, upstream tracking and worktrees. */
 	getGitBranches: (target: GitTarget, signal?: AbortSignal) =>
 		gitRequest<GitBranches>(gitReadPath(target, "/branches"), { signal }),
+	/**
+	 * GitHub pull request 列表（只读）：按 `state` 筛选（默认 open）。
+	 *
+	 * 读不到时不会以 HTTP 错误返回，`reason` 说明原因（不是 GitHub 仓库、gh 未登录……），
+	 * 由界面翻译成说明。
+	 */
+	getGithubPulls: (
+		target: GitTarget,
+		query: { state?: GithubPullsFilter; fresh?: boolean } = {},
+		signal?: AbortSignal,
+	) => {
+		const params = new URLSearchParams();
+		if (query.state) params.set("state", query.state);
+		if (query.fresh) params.set("fresh", "1");
+		const qs = params.toString();
+		return gitRequest<GithubPullsResponse>(gitReadPath(target, `/pulls${qs ? `?${qs}` : ""}`), {
+			signal,
+		});
+	},
+	/** 单个 PR 的详情（只读）。 */
+	getGithubPull: (target: GitTarget, number: number, signal?: AbortSignal) =>
+		gitRequest<GithubPullDetailResponse>(
+			gitReadPath(target, `/pulls/${encodeURIComponent(String(number))}`),
+			{ signal },
+		),
 	getGitStatusPage: (target: GitTarget, query: GitStatusPageQuery = {}, signal?: AbortSignal) => {
 		const params = new URLSearchParams();
 		if (query.cursor !== undefined) params.set("cursor", query.cursor);

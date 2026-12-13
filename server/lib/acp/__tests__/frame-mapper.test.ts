@@ -188,3 +188,42 @@ describe("错误与结果构造", () => {
 		expect(ACP_PROTOCOL_VERSION).toBe(1);
 	});
 });
+describe("block_delta（实际在用的流式通道）", () => {
+	test("output 增量映射成 agent_message_chunk", () => {
+		const updates = frameToUpdates({
+			type: "block_delta",
+			blockId: "blk-1",
+			kind: "output",
+			text: "你好",
+		});
+		expect(updates).toHaveLength(1);
+		expect(updates[0].sessionUpdate).toBe("agent_message_chunk");
+		// blockId 充作 messageId，客户端据此把碎片拼回一条消息。
+		expect((updates[0] as { messageId?: string }).messageId).toBe("blk-1");
+	});
+
+	test("reasoning 增量映射成 agent_thought_chunk", () => {
+		const updates = frameToUpdates({
+			type: "block_delta",
+			blockId: "r-1",
+			kind: "reasoning",
+			text: "想想",
+		});
+		expect(updates[0].sessionUpdate).toBe("agent_thought_chunk");
+	});
+
+	test("空文本不产生更新", () => {
+		expect(frameToUpdates({ type: "block_delta", blockId: "b", kind: "output", text: "" })).toEqual([]);
+	});
+
+	test("输出符合官方 schema 的必需字段", () => {
+		const update = frameToUpdates({
+			type: "block_delta",
+			blockId: "b",
+			kind: "output",
+			text: "x",
+		})[0];
+		const variant = sessionUpdateVariant("agent_message_chunk");
+		for (const field of requiredOf(variant)) expect(update).toHaveProperty(field);
+	});
+});

@@ -1,12 +1,14 @@
 /**
  * round-group-compose.test.ts — 运行期合成。
  *
- * 失败方式全是静默的（不报错，只是列表少了一段 / 多了一个空档 / 折叠条指向错的轮），
- * 所以逐条钉住：
- *   1. 折叠区间 [轮首+1, 最终回复)，轮首与回复**留在外面**；
+ * 折叠的单位是 **chunk**（一段连续过程元素），不是「用户回合」。失败方式全是
+ * 静默的（不报错，只是列表少了一段 / 多了一个空档 / 折叠条指向错的块），所以
+ * 逐条钉住：
+ *   1. 只有连续过程元素串被折，用户气泡与正文**留在外面**；
  *   2. 被折叠元素原样搬进子列表（键不变），不是重建；
- *   3. 没有一轮可折时返回原数组引用（下游据此跳过重算）；
- *   4. 折叠条的 key 以轮首派生，重排后稳定。
+ *   3. 没有任何块可折时返回原数组引用（下游据此跳过重算）；
+ *   4. 折叠条的 key 以**块首**派生，同一用户回合切出的多块各有各的 key；
+ *   5. 默认态恒为收起 —— 收起态高度是常量，块结算时几何不变。
  */
 
 import { describe, expect, it } from "bun:test";
@@ -54,12 +56,12 @@ const baseOptions = {
 };
 
 describe("composeRoundGroups", () => {
-	it("折叠 [轮首+1, 最终回复)，两端留在外面", () => {
+	it("只折连续过程元素串，用户气泡与正文都留在外面", () => {
 		const items = [
-			item(userBubble("u1")), // 0 轮首
+			item(userBubble("u1")), // 0 用户气泡
 			item(toolCall("t1")), // 1 ┐ 折叠
 			item(toolCall("t2")), // 2 ┘
-			item(assistantText("a1")), // 3 最终回复
+			item(assistantText("a1")), // 3 正文
 		];
 		const out = composeRoundGroups(items, baseOptions);
 		expect(out.map((i) => i.spec.kind)).toEqual(["message-bubble", "round-group", "markdown"]);
@@ -77,8 +79,8 @@ describe("composeRoundGroups", () => {
 		const out = composeRoundGroups(items, baseOptions);
 		const data = out[1]!.spec.data as { childCount: number; roundKey: string };
 		expect(data.childCount).toBe(2);
-		// roundKey 指向轮首，供展开态按轮托管。
-		expect(data.roundKey).toBe("u1");
+		// roundKey 指向块首（首个过程元素），供展开态按块托管。
+		expect(data.roundKey).toBe("t1");
 	});
 
 	it("折叠条高度 = 头部常量（收起态，不预测展开体）", () => {
@@ -87,67 +89,53 @@ describe("composeRoundGroups", () => {
 		expect(out[1]!.measured.height).toBe(roundGroupHeaderHeight());
 	});
 
-	it("没有可折的轮 → 返回原数组引用", () => {
+	it("没有可折的块 → 返回原数组引用", () => {
 		const items = [item(userBubble("u")), item(assistantText("a"))];
 		expect(composeRoundGroups(items, baseOptions)).toBe(items as unknown as typeof items);
 	});
 
-	it("运行中的轮折成 live 限高窗口（无最终回复）", () => {
+	it("运行中的块折成 live 限高窗口", () => {
 		const items = [item(userBubble("u")), item(toolCall("t")), item(toolCall("t2"))];
-		const out = composeRoundGroups(items, baseOptions);
+		const out = composeRoundGroups(items, {
+			...baseOptions,
+			isLiveSpec: (spec) => spec.key === "t2",
+		});
 		expect(out.map((i) => i.spec.kind)).toEqual(["message-bubble", "round-group"]);
 		const data = out[1]!.spec.data as { mode?: string; childCount: number };
 		expect(data.mode).toBe("live");
-		// live 折的是轮首之后的全部过程元素 —— 没有最终回复可留在外面。
+		// live 折的是整串过程元素 —— 没有「最终回复」可留在外面。
 		expect(data.childCount).toBe(2);
 	});
 
-	it("live 轮默认展开（opts.open=true），读者显式收起才关闭", () => {
-		const items = [item(userBubble("u")), item(toolCall("t")), item(toolCall("t2"))];
-		const openByDefault = composeRoundGroups(items, baseOptions);
-		expect((openByDefault[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(true);
-
-		const closed = composeRoundGroups(items, {
+	it("任何块都默认收起 —— live 与 done 共用同一条默认态", () => {
+		// 这条是本次重构的核心：收起态高度是常量、与 mode 无关，所以块在
+		// live↔done 之间结算时几何不变，虚拟列表不会因为形态切换而重排。
+		const liveItems = [item(userBubble("u")), item(toolCall("t")), item(toolCall("t2"))];
+		const liveOut = composeRoundGroups(liveItems, {
 			...baseOptions,
-			closedRoundKeys: new Set(["u"]),
+			isLiveSpec: (spec) => spec.key === "t2",
 		});
-		expect((closed[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(false);
+		expect((liveOut[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(false);
+
+		const doneItems = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
+		const doneOut = composeRoundGroups(doneItems, baseOptions);
+		expect((doneOut[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(false);
 	});
 
-	it("done 轮仍默认收起，显式预览才打开（不受 closedRoundKeys 影响）", () => {
-		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
-		const closedByDefault = composeRoundGroups(items, baseOptions);
-		expect((closedByDefault[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(false);
-
+	it("显式预览才打开，且不再有反向的 closedRoundKeys", () => {
+		const items = [item(userBubble("u")), item(toolCall("t")), item(toolCall("t2"))];
 		const preview = composeRoundGroups(items, {
 			...baseOptions,
-			previewRoundKeys: new Set(["u"]),
+			previewRoundKeys: new Set(["t"]),
 		});
 		expect((preview[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(true);
-
-		// closedRoundKeys 是 live 的反向集合；done 路径不该被它意外关掉。
-		const stillPreview = composeRoundGroups(items, {
-			...baseOptions,
-			previewRoundKeys: new Set(["u"]),
-			closedRoundKeys: new Set(["u"]),
-		});
-		expect((stillPreview[1]!.spec.opts as { open?: boolean } | undefined)?.open).toBe(true);
-	});
-
-	it("存在活跃元素时不折", () => {
-		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
-		const out = composeRoundGroups(items, {
-			...baseOptions,
-			isLiveSpec: (spec) => spec.kind === "tool-call",
-		});
-		expect(out).toBe(items as unknown as typeof out);
 	});
 
 	it("没有 lod 入参：档位不再参与折叠决定", () => {
 		// 结构保证：`ComposeRoundGroupsOptions` 里没有 lod，所以「任意档位都能折」
 		// 不是靠某处判断实现的，而是这个函数压根看不到档位。
 		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
-		const out = composeRoundGroups(items, { ...baseOptions });
+		const out = composeRoundGroups(items, baseOptions);
 		expect("lod" in baseOptions).toBe(false);
 		expect(out).not.toBe(items as unknown as typeof out);
 	});
@@ -158,16 +146,16 @@ describe("composeRoundGroups", () => {
 		expect(out).toBe(items as unknown as typeof out);
 	});
 
-	it("读者手动展开过的轮不折（避免重复合成）", () => {
+	it("读者手动提升过的块不折（避免重复合成）", () => {
 		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
 		const out = composeRoundGroups(items, {
 			...baseOptions,
-			expandedRoundKeys: new Set(["u"]),
+			expandedRoundKeys: new Set(["t"]),
 		});
 		expect(out).toBe(items as unknown as typeof out);
 	});
 
-	it("多轮各自折叠，互不影响", () => {
+	it("多个块各自折叠，互不影响", () => {
 		const items = [
 			item(userBubble("u1")),
 			item(toolCall("a")),
@@ -187,7 +175,25 @@ describe("composeRoundGroups", () => {
 		]);
 	});
 
-	it("⚠️ 系统代发的 role=user 不切轮（与后端判据一致）", () => {
+	it("⭐ 工具之间的过程文字把串切成两块 —— 这是「反复进出窗口」的根因", () => {
+		// 旧实现把 t1/mid/t2 当成「一轮的过程」，mid 成了「最终回复」→ 窗口塌陷；
+		// 按 chunk 分段，mid 只是断开处，两块各自成块。
+		const items = [
+			item(userBubble("u1")),
+			item(toolCall("t1")),
+			item(assistantText("mid")),
+			item(toolCall("t2")),
+		];
+		const out = composeRoundGroups(items, baseOptions);
+		expect(out.map((i) => i.spec.kind)).toEqual([
+			"message-bubble",
+			"round-group", // t1
+			"markdown", // mid 留在外面
+			"round-group", // t2
+		]);
+	});
+
+	it("⚠️ 系统代发的 role=user 不是过程元素，会断开过程串", () => {
 		const items = [
 			item(userBubble("u1", "user")),
 			item(toolCall("t1")),
@@ -196,15 +202,21 @@ describe("composeRoundGroups", () => {
 			item(assistantText("r1")),
 		];
 		const out = composeRoundGroups(items, baseOptions);
-		// 仍然只有一轮，且系统代发那条被折进组里。
-		expect(out.map((i) => i.spec.kind)).toEqual(["message-bubble", "round-group", "markdown"]);
+		// 系统卡不在过程集合里，于是过程串被它断开成两段。
+		expect(out.map((i) => i.spec.kind)).toEqual([
+			"message-bubble",
+			"round-group",
+			"message-bubble",
+			"round-group",
+			"markdown",
+		]);
 	});
 
-	it("时长从轮首到最终回复", () => {
-		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
+	it("时长从块首算到块内最后一个带时间戳的元素", () => {
+		const items = [item(userBubble("u")), item(toolCall("t1")), item(toolCall("t2"))];
 		const times = new Map([
-			["u", 1000],
-			["a", 135_000], // 134s → 134
+			["t1", 1000],
+			["t2", 135_000], // 134s
 		]);
 		const out = composeRoundGroups(items, {
 			...baseOptions,
@@ -224,17 +236,16 @@ describe("composeRoundGroups", () => {
 		expect((out[1]!.spec.data as { title: string }).title).toBe("无时长");
 	});
 
-	it("⭐ 最终回复无时间戳（markdown 只有文本）时，用折叠区间最后一个有时间的元素收尾", () => {
-		// 真实形状：最终回复是 markdown，data 就是纯字符串 block.text，不带 createdAt。
-		// 照「轮首 + 最终回复两项相减」写，时长会恒为 undefined（实测就是这样）。
+	it("⭐ 正文无时间戳（markdown 只有文本）不影响块的时长", () => {
+		// 真实形状：正文是 markdown，data 就是纯字符串 block.text，不带 createdAt。
+		// 块的时间两端都取自块内过程元素，所以正文缺时间戳完全无影响。
 		const items = [
 			item(userBubble("u")),
 			item(toolCall("t1")),
 			item(toolCall("t2")), // 最后一个带时间的元素
-			item(assistantText("a")), // 没有时间戳
+			item(assistantText("a")), // 没有时间戳，且不在块内
 		];
 		const times = new Map<string, number>([
-			["u", 0],
 			["t1", 30_000],
 			["t2", 90_000],
 			// "a" 故意不在表里
@@ -245,15 +256,15 @@ describe("composeRoundGroups", () => {
 			buildTitle: ({ durationMs }) =>
 				durationMs ? `已处理 ${Math.round(durationMs / 1000)}s` : "无时长",
 		});
-		// 90s - 0s = 90s（用 t2 收尾，而不是失败的 undefined）
-		expect((out[1]!.spec.data as { title: string }).title).toBe("已处理 90s");
+		// 90s - 30s = 60s（块首 t1，块尾 t2）
+		expect((out[1]!.spec.data as { title: string }).title).toBe("已处理 60s");
 	});
 
-	it("轮首无时间 → 无时长（不猜）", () => {
+	it("块首无时间 → 无时长（不猜）", () => {
 		const items = [item(userBubble("u")), item(toolCall("t")), item(assistantText("a"))];
 		const out = composeRoundGroups(items, {
 			...baseOptions,
-			readTime: (spec) => (spec.key === "u" ? undefined : 5000),
+			readTime: (spec) => (spec.key === "t" ? undefined : 5000),
 			buildTitle: ({ durationMs }) => (durationMs ? "有时长" : "无时长"),
 		});
 		expect((out[1]!.spec.data as { title: string }).title).toBe("无时长");
@@ -318,10 +329,14 @@ describe("formatTokenCount", () => {
 });
 
 describe("roundGroupKey", () => {
-	it("以轮首元素的 key 派生（重排后稳定）", () => {
+	it("以块首元素的 key 派生（重排后稳定）", () => {
 		const specs = [userBubble("u1"), toolCall("t"), assistantText("a")];
-		expect(
-			roundGroupKey({ startIndex: 0, endIndex: 3, finalReplyIndex: 2, roundIndex: 0 }, specs),
-		).toBe("roundgroup-u1");
+		expect(roundGroupKey({ from: 1, to: 2, live: false }, specs)).toBe("roundgroup-t");
+	});
+
+	it("不同的块拿到不同的 key（同一用户回合切出的多块不会串）", () => {
+		const specs = [toolCall("t1"), assistantText("mid"), toolCall("t2")];
+		expect(roundGroupKey({ from: 0, to: 1, live: false }, specs)).toBe("roundgroup-t1");
+		expect(roundGroupKey({ from: 2, to: 3, live: true }, specs)).toBe("roundgroup-t2");
 	});
 });

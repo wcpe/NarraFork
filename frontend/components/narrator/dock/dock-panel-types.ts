@@ -13,6 +13,7 @@ import {
 	type KnowledgePanelParams,
 	type NarratorBoundPanelParams,
 	type OutlinePanelParams,
+	type PullPanelParams,
 	PANEL_COMPONENT,
 	PANEL_DEFAULT_TITLE,
 	type PanelKind,
@@ -35,6 +36,7 @@ export type NarratorDockPanelParams =
 	| NarratorBoundPanelParams
 	| SubagentPanelParams
 	| FilePanelParams
+	| PullPanelParams
 	| KnowledgePanelParams
 	| OutlinePanelParams
 	| TeamPanelParams
@@ -61,6 +63,8 @@ export const NARRATOR_DOCK_COMPONENT: Record<NarratorDockPanelType, string> = {
 	file: PANEL_COMPONENT.file,
 	knowledge: PANEL_COMPONENT.knowledge,
 	outline: PANEL_COMPONENT.outline,
+	pulls: PANEL_COMPONENT.pulls,
+	pull: PANEL_COMPONENT.pull,
 	"team-attention": PANEL_COMPONENT["team-attention"],
 	"team-work": PANEL_COMPONENT["team-work"],
 	"team-activity": PANEL_COMPONENT["team-activity"],
@@ -222,6 +226,8 @@ export const NARRATOR_DOCK_DEFAULT_TITLE: Record<NarratorDockPanelType, string> 
 	file: PANEL_DEFAULT_TITLE.file,
 	knowledge: PANEL_DEFAULT_TITLE.knowledge,
 	outline: PANEL_DEFAULT_TITLE.outline,
+	pulls: PANEL_DEFAULT_TITLE.pulls,
+	pull: PANEL_DEFAULT_TITLE.pull,
 	"team-attention": PANEL_DEFAULT_TITLE["team-attention"],
 	"team-work": PANEL_DEFAULT_TITLE["team-work"],
 	"team-activity": PANEL_DEFAULT_TITLE["team-activity"],

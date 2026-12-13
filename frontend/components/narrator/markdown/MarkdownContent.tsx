@@ -39,6 +39,7 @@ import {
 	isSafeForFlowtokenTail,
 	normalizeMathDelimiters,
 } from "./markdown-detection";
+import { remarkGithubPullLinks } from "./remark-github-pr-links";
 import { remarkLocalFileLinks } from "./remark-local-file-links";
 
 export { MD_PATTERN } from "./markdown-detection";
@@ -809,6 +810,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 		const plugins: PluggableList = supportsLookbehind ? [remarkGfm] : [];
 		if (mathPlugins) plugins.push(mathPlugins.remarkMath);
 		plugins.push(remarkLocalFileLinks);
+		plugins.push(remarkGithubPullLinks);
 		plugins.push(remarkStripEmphasisSentinel);
 		return plugins;
 	}, [mathPlugins]);

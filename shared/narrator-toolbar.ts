@@ -43,6 +43,7 @@ export const NARRATOR_TOOLBAR_IDS = [
 	"terminal",
 	"spec",
 	"git",
+	"pulls",
 	"search",
 	"context",
 	"browser",

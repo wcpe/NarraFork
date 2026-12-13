@@ -78,6 +78,38 @@ export function resetAcpTokenCacheForTests(): void {
 }
 
 /**
+ * 重新生成令牌，并立即让进程内缓存生效。
+ *
+ * 为什么需要"重新生成"：令牌可能已经泄漏（贴进过聊天、写进过共享配置），
+ * 或者用户想一次作废所有已配置的编辑器连接。旧令牌在写盘那一刻即失效——
+ * 因为鉴权比对的是内存里的值，不是文件。
+ *
+ * 返回新令牌，供调用方在界面上一次性展示。
+ */
+export function regenerateAcpToken(path = getAcpTokenPath()): string {
+	const token = randomBytes(32).toString("base64url");
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, `${token}\n`, { mode: 0o600, flag: "w" });
+	try {
+		chmodSync(path, 0o600);
+	} catch {
+		// 与 ensureAcpToken 同理：收紧失败不阻断，文件已在用户自己的数据目录里。
+	}
+	cachedToken = token;
+	return token;
+}
+
+/**
+ * 读出令牌明文，供设置页展示。
+ *
+ * 这是一个刻意的选择：本机文件谁都能读，把它藏起来只会让用户在配置编辑器时
+ * 不得不自己去翻文件。展示它需要管理员会话（路由层把关），且只在本机可用。
+ */
+export function revealAcpToken(): string | undefined {
+	return readAcpToken();
+}
+
+/**
  * 回环请求 + 正确令牌才放行。
  *
  * 与 `isManagerTokenAuthorized` 用同一套判定条件，不复用函数是为了让两处凭据

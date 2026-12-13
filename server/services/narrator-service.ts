@@ -196,6 +196,10 @@ import {
 import { rememberNestedSubagentRoot } from "./nested-subagent-routing";
 import { syncNarratorProjectLinksSafely } from "./project-index";
 import { resolveSkillContextForNarrator } from "./skill-service";
+import {
+	bindSessionMcpServers,
+	type DeclaredMcpServer,
+} from "./session-mcp-binding";
 import { specVfsService } from "./spec-vfs-service";
 import { removeUploadDirectoryWithoutMedia } from "./storage-service";
 import { storedTitleSlug } from "./subagent-alias";
@@ -512,6 +516,13 @@ export interface CreateNarratorInput {
 	behaviorFenceAttachOverride?: BooleanOverride;
 	startInPlanMode?: boolean;
 	title?: string;
+	/**
+	 * 随会话一起启用的 MCP server。
+	 *
+	 * 声明会被写进实例设置，并在本会话的 `enabledTools` 里打上启用标记，
+	 * 因此只对本会话生效（见 services/session-mcp-binding.ts）。
+	 */
+	mcpServers?: DeclaredMcpServer[];
 	/** When true, create a "named narrator": standalone, long-lived, @handle-mentionable. Requires `handle`. */
 	makeNamed?: boolean;
 	/** Globally-unique mention handle. Only used when makeNamed is true. */
@@ -1700,6 +1711,12 @@ export async function prepareNarratorCreation(
 		if (!resolvedSystemPrompt) {
 			resolvedSystemPrompt = buildSetupAssistantSystemPrompt(input.locale ?? "en");
 		}
+	}
+
+	// 随会话声明的 MCP server：写进实例设置，并把本会话标记为启用。
+	// 标记之外不放任何东西——其它会话因此看不到这些 server。
+	if (input.mcpServers && input.mcpServers.length > 0) {
+		for (const marker of bindSessionMcpServers(input.mcpServers)) enabledToolsSet.add(marker);
 	}
 
 	// Bot: a narrator people meet in a chat room instead of its transcript. Named up

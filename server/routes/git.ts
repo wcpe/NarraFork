@@ -52,6 +52,7 @@ import {
 	collectGitAttributionScopes,
 	redactGitModificationView,
 } from "../services/git-workspace-attribution";
+import { readGithubPullDetail, readGithubPulls } from "../services/github-pulls";
 import {
 	withWorkspaceRepositoryLock,
 	workspaceContextService,
@@ -629,6 +630,43 @@ function createGitRoutes() {
 	routes.get(`${prefix}/branches`, async (c) => {
 		const { path, git } = access(c);
 		return c.json(await git.getBranches(path));
+	});
+	// === GitHub pull requests（只读：列表 + 详情） ===
+	// 授权与 workspaceKey 校验由上面的中间件统一完成，这里只做数据组装。
+	routes.get(`${prefix}/pulls`, async (c) => {
+		const { target, path, git } = access(c);
+		const state = c.req.query("state");
+		// `workspace.branch` 只是可选的展示用缓存，这条路径上可能为空；当前分支必须问 git。
+		// 用 `getBranches`（本地与远程客户端都有）而不是 `getCurrentBranch`（仅本地有）。
+		const branch =
+			target.workspace.branch ??
+			(await git
+				.getBranches(path)
+				.then((listing) => listing.branch ?? "")
+				.catch(() => ""));
+		return c.json(
+			await readGithubPulls({
+				cwd: path,
+				branch,
+				state: state === "closed" || state === "all" ? state : "open",
+				fresh: c.req.query("fresh") === "1",
+				signal: c.req.raw.signal,
+			}),
+		);
+	});
+	routes.get(`${prefix}/pulls/:number`, async (c) => {
+		const { path } = access(c);
+		const number = Number(c.req.param("number"));
+		if (!Number.isSafeInteger(number) || number <= 0)
+			throw new AppError("Invalid pull request number", 400, "INVALID_PULL_NUMBER");
+		return c.json(
+			await readGithubPullDetail({
+				cwd: path,
+				number,
+				fresh: c.req.query("fresh") === "1",
+				signal: c.req.raw.signal,
+			}),
+		);
 	});
 	routes.post(`${prefix}/checkout`, async (c) => {
 		const { path, git } = access(c);

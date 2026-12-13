@@ -50,32 +50,54 @@ export type RoundGroupExpandState = {
 const EMPTY_FRAME = { blocks: [], contentHeight: 0, usedWidth: 0 } as const;
 
 /**
- * 折叠条收起态高度：一行 xs 文本 + 上下各 2px（与 TraceRow / count line 同一套
- * 排版常量，跟随读者的行距设置 —— 所以必须读 `traceMetrics()`，不能硬编码 17）。
+ * 折叠条收起态高度：一行 xs 文本 + 上下各 1px（与按钮自己的 `padding: 1px 4px` 对齐）。
+ *
+ * ⚠️ 这里**不能**借用 `traceMetrics().countLineHeight`。那个常量是给 trace 的
+ * 「计数行」（`<Group py={2}>`，上下各 2px）用的，与本组件的头部结构不同 ——
+ * 借用它会凭空多出 2px。曾经就是这么写的，于是测量端报 24.16、真实 DOM 报
+ * 24.8（根 div 继承行高）或 20（修正后），三个数互不相同；虚拟列表按测量值
+ * 排版、实际按渲染值占位，差额随字号设置变化，表现为整页轻微晃动。
+ *
+ * 现在的契约与渲染端严格对齐（见 `RenderRoundGroup` 的按钮样式）：
+ *   - 内容行盒 = `xsLine`（xs 文本在读者当前字号下的行高，随字号缩放）
+ *   - 上下内边距各 1px
+ *   - 呼吸点是绝对定位，不参与行高
+ *
+ * 两侧任何一处改动 padding 都必须同步改这里，`round-group-preview.test.ts` 会盯住。
  */
 export function roundGroupHeaderHeight(): number {
-	return traceMetrics().countLineHeight;
+	return traceMetrics().xsLine + ROUND_GROUP_HEADER_PADDING_Y * 2;
 }
+
+/**
+ * 折叠条头部的上下内边距（px）。
+ *
+ * 必须与 `RenderRoundGroup` 里按钮的 `padding: 1px 4px` 中的纵向值一致 ——
+ * 这是测量与渲染之间唯一需要手工对齐的数字，所以单独提出来并加注释。
+ */
+export const ROUND_GROUP_HEADER_PADDING_Y = 1;
 
 /**
  * 测量一轮折叠条。
  *
  * 三态：
  *   - **收起**：一行头部，常量。
- *   - **盒内预览**（`open`）：头部 + 一个占位的预览高度。真实高度**不预测** ——
- *     预览体是几十个既有元素，逐个预测等于重算整个高度模型，任何一处不符都会
- *     放大成整轮错位。它由渲染层实测后经 shell 的 `heightOverrides` 覆盖
- *     （`round-fold-heights` 提供「只认同一个 body 对象的读数」那层防线）。
+ *   - **盒内预览**（`open`）：头部 + **固定窗口高度**（`live` 用
+ *     {@link ROUND_LIVE_PREVIEW_MAX_HEIGHT}，`done` 用
+ *     {@link ROUND_DONE_PREVIEW_MAX_HEIGHT}）。窗口是个固定尺寸的滚动框，
+ *     尺寸与框里装了多少内容无关 —— 所以这里可以一步给出最终高度，不必等实测。
+ *     渲染层用同一对常量当 `height`，两边同源，展开时不会出现「先按一个高度画、
+ *     再被实测改成另一个」的重排（那正是读者看到的抖动/缩放）。
  *   - **提升为完整行**：这一态不产生 `round-group` 元素（整轮回到内联），
  *     所以测量函数永远看不到它。
  *
- * @param data        折叠条数据（标题/子元素数）
+ * @param data        折叠条数据（标题/子元素数/mode 决定窗口高度）
  * @param contentWidth 可用外宽
  * @param lod         渲染细节档位（L6 = 全展开档，此时不该有这个元素）
  * @param expandState `open` = 盒内预览中
  */
 export function measureRoundGroup(
-	_data: RoundGroupData,
+	data: RoundGroupData,
 	contentWidth: number,
 	_lod: RenderLod = 4,
 	expandState: RoundGroupExpandState = {},
@@ -91,27 +113,28 @@ export function measureRoundGroup(
 			roundPreviewOpen: false,
 		} as MeasuredElement;
 	}
-	// 预览态：头部 + 首帧占位高度。这个值只是一个下界 —— 实测到位后被覆盖，
-	// 所以它不需要精确，只要「不为 0」以保证读者看到有东西展开了。
-	const previewHeight = headerHeight + ROUND_PREVIEW_PLACEHOLDER_HEIGHT;
+	// 预览态：头部 + 固定窗口高度。
+	//
+	// 这里直接用**最终高度**而不是占位值：窗口是固定高度的滚动框（见
+	// RenderRoundGroup 的 `height`），展开后尺寸就定死了，没有「先小后大」的
+	// 过渡。算术值一步到位，实测回填也就不必再改写几何 —— 少一次重排，
+	// 也就少一次抖动来源。
+	//
+	// 高度按 mode 取：进行中的轮与已完成轮的窗口高度本来就不同，测量与渲染
+	// 必须用同一个数，否则那点差额会变成一次「展开后又被拉一下」的重排。
+	const windowHeight =
+		data.mode === "live" ? ROUND_LIVE_PREVIEW_MAX_HEIGHT : ROUND_DONE_PREVIEW_MAX_HEIGHT;
+	const previewHeight = headerHeight + windowHeight;
 	return {
 		height: previewHeight,
 		blocks: [] as PreparedBlock[],
 		frame: { ...EMPTY_FRAME, blocks: [], contentHeight: previewHeight },
 		contentWidth,
 		usedWidth: contentWidth,
-		// 让 shell 把这一行认成动态行（预览高度靠实测覆盖）。
+		// 让 shell 把这一行认成动态行（窗口内容仍由 ResizeObserver 兜底）。
 		roundPreviewOpen: true,
 	} as MeasuredElement;
 }
-
-/**
- * 盒内预览的首帧占位高度（px）。
- *
- * 故意给一个**偏小**的值而不是估算出来的内容高：占位只是让首帧有高度，
- * 实测在下一帧到达并覆盖。给偏大的值会让预览下方的内容先被推下去再收回来。
- */
-export const ROUND_PREVIEW_PLACEHOLDER_HEIGHT = 80;
 
 /**
  * 进行中轮（限高窗口）展开时的高度上界（px）。
@@ -125,6 +148,15 @@ export const ROUND_PREVIEW_PLACEHOLDER_HEIGHT = 80;
  * 仍是这个高度，卡片自己在框里长高）。
  */
 export const ROUND_LIVE_PREVIEW_MAX_HEIGHT = 240;
+
+/**
+ * 已完成轮展开时的固定窗口高度（px）。
+ *
+ * 与 `RenderRoundGroup` 的 `ROUND_FOLD_PREVIEW_MAX_HEIGHT` 必须一致 ——
+ * 这里是测量契约，那边是渲染值。两边用同一个数，展开后才不会出现
+ * 「先按一个高度画、再被实测改成另一个」的跳动。
+ */
+export const ROUND_DONE_PREVIEW_MAX_HEIGHT = 260;
 
 /** 折叠条自身高度与档位无关；保留此函数仅为兼容既有调用方。 */
 export function roundFoldDisabledAtLod(_lod: RenderLod): boolean {

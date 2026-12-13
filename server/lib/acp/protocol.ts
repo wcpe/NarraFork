@@ -89,18 +89,180 @@ export interface InitializeResponse {
 // session/new
 // ---------------------------------------------------------------------------
 
+/**
+ * 会话模式（schema: SessionMode / SessionModeState）。
+ *
+ * ACP 用它表达"这个会话现在处于哪种工作方式"，由编辑器渲染成模式选择器。
+ * 对应到 NarraFork 就是权限模式——两者的语义本来就是同一件事：
+ * 决定 agent 能否直接改文件、跑命令，还是必须先问过人。
+ */
+export interface SessionMode {
+	id: string;
+	name: string;
+	description?: string;
+}
+
+export interface SessionModeState {
+	currentModeId: string;
+	availableModes: SessionMode[];
+}
+
+/**
+ * 会话配置项（schema: SessionConfigOption）。
+ *
+ * 用于模型、推理强度这类"可以在会话里切换"的设置。ACP 的
+ * `session/set_config_option` 按 `configId` 定位，值分 boolean 与 value_id 两种。
+ */
+export interface SessionConfigOptionValue {
+	value: string;
+	name: string;
+	description?: string;
+}
+
+export interface SessionConfigSelectOption {
+	id: string;
+	name: string;
+	description?: string;
+	currentValue: string;
+	options: SessionConfigOptionValue[];
+}
+
+export interface SessionConfigBooleanOption {
+	id: string;
+	name: string;
+	description?: string;
+	type: "boolean";
+	currentValue: boolean;
+}
+
+export type SessionConfigOption = SessionConfigSelectOption | SessionConfigBooleanOption;
+
+export interface SetSessionModeRequest {
+	sessionId: string;
+	modeId: string;
+}
+
+/** 设置配置项：boolean 变体带 value:boolean，value_id 变体带 value:string。 */
+export interface SetSessionConfigOptionRequest {
+	sessionId: string;
+	configId: string;
+	value: string | boolean;
+}
+
+export interface SetSessionConfigOptionResponse {
+	configOptions: SessionConfigOption[];
+}
+/** client → agent：启动会话时的 MCP server 声明。 */
+export type McpServerSpec =
+	| { name: string; command: string; args: string[]; env: Record<string, string> }
+	| { name: string; url: string; headers?: Record<string, string> };
+
 export interface NewSessionRequest {
 	/** Must be absolute (protocol requirement). */
 	cwd: string;
-	mcpServers?: unknown[];
+	/** 协议里是必填字段；缺省按空数组处理。 */
+	mcpServers?: McpServerSpec[];
 	additionalDirectories?: string[];
 }
 
 export interface NewSessionResponse {
 	sessionId: string;
-	modes?: unknown;
-	configOptions?: unknown;
+	modes?: SessionModeState;
+	configOptions?: SessionConfigOption[];
 }
+
+/** agent → client：让编辑器的斜杠菜单显示可用命令。 */
+export interface AvailableCommand {
+	/** 不含前导斜杠。 */
+	name: string;
+	description: string;
+	/** 输入形态；省略表示无参数。 */
+	input?: { type: "unstructured"; hint?: string } | null;
+}
+
+export interface AvailableCommandsUpdate {
+	sessionUpdate: "available_commands_update";
+	availableCommands: AvailableCommand[];
+}
+
+// ---------------------------------------------------------------------------
+// 会话生命周期：load / resume / list / delete
+// ---------------------------------------------------------------------------
+
+/** 会话摘要，用于 session/list 与 list_sessions 响应。 */
+export interface SessionSummary {
+	sessionId: string;
+	cwd: string;
+	/** 展示用标题；没有标题时可以省略。 */
+	title?: string;
+	/** 最近一次活动时间（ISO 8601）。 */
+	updatedAt?: string;
+}
+
+export interface LoadSessionRequest {
+	sessionId: string;
+	cwd: string;
+	mcpServers?: McpServerSpec[];
+	additionalDirectories?: string[];
+}
+
+export interface LoadSessionResponse {
+	modes?: SessionModeState;
+	configOptions?: SessionConfigOption[];
+}
+
+export interface ResumeSessionRequest {
+	sessionId: string;
+	cwd: string;
+	mcpServers?: McpServerSpec[];
+	additionalDirectories?: string[];
+}
+
+export interface ResumeSessionResponse {
+	modes?: SessionModeState;
+	configOptions?: SessionConfigOption[];
+}
+
+export interface ListSessionsRequest {
+	/** 按工作目录过滤；省略表示不限。 */
+	cwd?: string;
+	cursor?: string;
+}
+
+export interface ListSessionsResponse {
+	sessions: SessionSummary[];
+	nextCursor?: string | null;
+}
+
+export interface DeleteSessionRequest {
+	sessionId: string;
+}
+
+export interface CloseSessionRequest {
+	sessionId: string;
+}
+
+// ---------------------------------------------------------------------------
+// session/request_permission（agent → client）
+// ---------------------------------------------------------------------------
+
+/** agent 请求授权的单个选项。 */
+export interface PermissionOption {
+	optionId: string;
+	name: string;
+	/** allow_once / allow_always / reject_once / reject_always */
+	kind: "allow_once" | "allow_always" | "reject_once" | "reject_always";
+}
+
+export interface RequestPermissionRequest {
+	sessionId: string;
+	toolCall: { toolCallId: string; title?: string; name?: string; kind?: ToolKind };
+	options: PermissionOption[];
+}
+
+export type RequestPermissionOutcome =
+	| { outcome: "selected"; optionId: string }
+	| { outcome: "cancelled" };
 
 // ---------------------------------------------------------------------------
 // session/prompt
@@ -183,7 +345,9 @@ export type SessionUpdate =
 			content?: ToolCallContent[];
 			rawInput?: unknown;
 			rawOutput?: unknown;
-	  };
+	  }
+	/** 编辑器的斜杠菜单据此刷新。 */
+	| AvailableCommandsUpdate;
 
 // ---------------------------------------------------------------------------
 // session/cancel（client → agent 通知）
@@ -203,6 +367,15 @@ export const ACP_METHODS = {
 	prompt: "session/prompt",
 	cancel: "session/cancel",
 	close: "session/close",
+	/** 恢复会话并重放历史。 */
+	load: "session/load",
+	resume: "session/resume",
+	list: "session/list",
+	delete: "session/delete",
+	/** 切换会话模式（权限模式）。 */
+	setMode: "session/set_mode",
+	/** 切换会话配置项（模型等）。 */
+	setConfigOption: "session/set_config_option",
 	/** agent → client */
 	update: "session/update",
 	requestPermission: "session/request_permission",

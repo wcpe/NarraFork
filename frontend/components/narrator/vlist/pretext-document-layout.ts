@@ -96,32 +96,38 @@ export interface BuildPretextDocumentLayoutOptions {
 		"narratorId" | "peerId" | "peerName" | "messages"
 	>;
 	/**
-	 * 整轮折叠：读者已展开的轮（按轮首 spec 的 key 记）、折叠开关与标题拼装。
+	 * 轮次折叠：读者已展开的块（按块首 spec 的 key 记）、折叠开关与标题拼装。
 	 *
 	 * 缺省 = 不折叠。装配层据此组装 `roundFold` 选项传给 manifest builder；
 	 * LOD 6 与「设置里关掉」都会让折叠整体退化为零成本的空操作。
 	 */
 	roundFold?: {
-		/** 读者的「折叠已完成轮次」偏好。 */
+		/** 读者的「折叠轮次」偏好。 */
 		enabled: boolean;
 		/** 本会话是否子代理（切轮判据不同，见 isRoundStartSpec）。 */
 		isSubagent?: boolean;
-		/** 已被读者「提升为完整行」的轮（轮首 spec 的 key）——整轮内联。 */
+		/** 已被读者「提升为完整行」的块（块首 spec 的 key）——整块内联。 */
 		expandedRoundKeys?: ReadonlySet<string>;
-		/** 已由读者点开做盒内预览的轮（轮首 spec 的 key）。 */
+		/**
+		 * 已由读者点开做盒内预览的块（块首 spec 的 key）。
+		 *
+		 * 这是唯一的展开集合：收起是恒定的默认态，所以不再有反向的
+		 * `closedRoundKeys` —— 那正是「同一块在两种默认态之间反复切换」的载体。
+		 */
 		previewRoundKeys?: ReadonlySet<string>;
-		/** 判定元素是否还在跑（有则不折该轮）。 */
+		/** 判定元素是否还在跑。 */
 		isLiveSpec?: (spec: ElementSpec) => boolean;
-		/** 读元素时间（算一轮跑了多久）。 */
+		/** 读元素时间（算一块跑了多久）。 */
 		readTime?: (spec: ElementSpec) => number | undefined;
-		/** 轮首 spec → 该轮时长（ms）。首选来源（后端轮次索引）。 */
+		/** 块首 spec → 该块时长（ms）。首选来源（后端轮次索引）。 */
 		readDuration?: (headSpec: ElementSpec) => number | undefined;
-		/** 轮首 spec → 该轮 token 用量。同一来源；查不到则该轮不出 token 段。 */
+		/** 块首 spec → 该块 token 用量。同一来源；查不到则该块不出 token 段。 */
 		readTokens?: (headSpec: ElementSpec) => number | undefined;
-		/** 拼折叠条标题（宿主负责本地化）。进行中的轮会额外拿到阶段推导所需的元素。 */
+		/** 拼折叠条标题（宿主负责本地化）。进行中的块会额外拿到阶段推导所需的元素。 */
 		buildTitle: (input: {
 			durationMs: number | undefined;
 			tokens: number | undefined;
+			headSpec: ElementSpec | undefined;
 			mode: RoundFoldMode;
 			liveSpecs: readonly ElementSpec[];
 		}) => string;
@@ -654,8 +660,14 @@ export function buildPretextDocumentLayout(
 					readTime: options.roundFold.readTime,
 					readDuration: options.roundFold.readDuration,
 					readTokens: options.roundFold.readTokens,
-					buildTitle: ({ durationMs, tokens, mode, liveSpecs }) =>
-						options.roundFold?.buildTitle({ durationMs, tokens, mode, liveSpecs }) ?? "",
+					buildTitle: ({ durationMs, tokens, headSpec, mode, liveSpecs }) =>
+						options.roundFold?.buildTitle({
+							durationMs,
+							tokens,
+							headSpec,
+							mode,
+							liveSpecs,
+						}) ?? "",
 				}
 			: undefined,
 		measure,

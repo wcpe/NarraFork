@@ -27,6 +27,7 @@ import {
 	IconFolderPlus,
 	IconGauge,
 	IconGitBranch,
+	IconGitPullRequest,
 	IconInfoCircle,
 	IconMessages,
 	IconNotebook,
@@ -135,6 +136,13 @@ const TOOLBAR_ITEM_DETAILS: Record<NarratorToolbarId, Omit<NarratorToolbarItemDe
 		namespace: "git",
 		icon: IconGitBranch,
 		// Newly reachable on mobile through MobileToolPanelHost.
+		hosts: ["dock", "drawer"],
+	},
+	pulls: {
+		labelKey: "pulls.title",
+		namespace: "git",
+		icon: IconGitPullRequest,
+		// 移动端由 MobileToolPanelHost 的全屏抽屉承载（与 git 一致）。
 		hosts: ["dock", "drawer"],
 	},
 	search: {

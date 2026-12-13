@@ -1,9 +1,12 @@
 /**
- * round-group-compose.ts — 把「轮折叠计划」变成真实的元素序列。纯函数，零 DOM。
+ * round-group-compose.ts — 把「chunk 折叠计划」变成真实的元素序列。纯函数，零 DOM。
  *
  * 装配点只有一个：`buildPretextDocumentLayout` 在 manifest 建好之后、返回之前。
  * 那时 `items` 已经是 `{ spec, measured }` 形态，每个元素的高度都已经算好了 ——
  * 所以合成既不需要重测，也不会影响任何其他元素的高度。
+ *
+ * 折叠的单位是 **chunk**（一段连续过程元素），不是「用户回合」。正文与用户气泡
+ * 都在块外面，于是 agent 在工具之间输出一句过程说明不会让窗口塌陷。
  *
  * 三个必须守住的约束：
  *   1. **只有在折叠条自身高度已知时才合成**。收起态高度是常量（measure 层给的），
@@ -19,12 +22,10 @@ import type { MeasuredElement } from "@shared/pretext-layout/prepared-block";
 import type { ElementSpec } from "@shared/pretext-layout/segment-adapter";
 import { type RoundGroupData, roundGroupHeaderHeight } from "./measure/measure-round-group";
 import {
-	LIVE_FOLD_MIN_ELEMENTS,
-	planLiveRoundFold,
-	planRoundFold,
+	type ChunkSpan,
+	planChunkFold,
 	type RoundFoldMode,
-	type RoundSegment,
-	splitRoundSegments,
+	splitChunkSpans,
 } from "./round-group";
 
 /** 一个已就绪的列表项（spec + 已测高度），与 manifest 的产物同形。 */
@@ -43,17 +44,18 @@ export type ComposeRoundGroupsOptions = {
 	isSubagent?: boolean;
 	/** 读者的「折叠已完成轮次」偏好（设置里可关）。 */
 	enabled: boolean;
-	/** 已由读者「提升为完整行」的轮（按轮首 spec 的 key 记）—— 这些轮整轮内联。 */
-	expandedRoundKeys?: ReadonlySet<string>;
-	/** 已由读者点开做盒内预览的轮（按轮首 spec 的 key 记）。 */
-	previewRoundKeys?: ReadonlySet<string>;
 	/**
-	 * 读者**显式收起**的 live 轮（按轮首 spec 的 key 记）。
-	 *
-	 * live 轮默认展开为限高滚动框；只有读者点过收起才进这个集合。done 轮
-	 * 不使用它 —— 它们仍是「默认收起、点开预览」的两态，由 `previewRoundKeys` 驱动。
+	 * 已由读者「提升为完整行」的块（按块首 spec 的 key 记）—— 这些块整块内联。
 	 */
-	closedRoundKeys?: ReadonlySet<string>;
+	expandedRoundKeys?: ReadonlySet<string>;
+	/**
+	 * 已由读者点开做盒内预览的块（按块首 spec 的 key 记）。
+	 *
+	 * 默认**恒为收起**：收起态高度是常量，与 live/done 无关，所以块在结算时几何
+	 * 不变。旧实现里 live 块默认展开、还另有一个 `closedRoundKeys` 反向集合，
+	 * 那一对集合正是「同一块在两种默认态之间反复切换」的载体，已全部移除。
+	 */
+	previewRoundKeys?: ReadonlySet<string>;
 	/** 判定「这个元素还在跑」的谓词；不给则按「没有活跃元素」处理。 */
 	isLiveSpec?: (spec: ElementSpec) => boolean;
 	/** 读元素时间（用于算这一轮跑了多久）。 */
@@ -78,11 +80,17 @@ export type ComposeRoundGroupsOptions = {
 	buildTitle: (input: {
 		durationMs: number | undefined;
 		tokens: number | undefined;
-		segment: RoundSegment;
-		/** 这一段是进行中的轮（限高窗口）还是已完成的轮。 */
+		/**
+		 * 块首元素的 spec（只读，供宿主按需查表）。
+		 *
+		 * 这里给元素而不是轮序号：chunk 与「第 N 轮」不是同一个维度，一个用户回合
+		 * 可以切成多块，用轮序号会让多块拿到同一个身份。
+		 */
+		headSpec: ElementSpec | undefined;
+		/** 这一块是进行中的块（限高窗口）还是已完成的块。 */
 		mode: RoundFoldMode;
 		/**
-		 * 进行中轮的过程元素（供宿主推导当前阶段短语）。已完成轮传空数组。
+		 * 进行中块的过程元素（供宿主推导当前阶段短语）。已完成块传空数组。
 		 *
 		 * 传元素而不是已算好的字符串：阶段短语的推导是纯函数但要读 `toolName` /
 		 * `inputJson`，那属于 adapter 的产物形状；把它留在 `vlist/` 内推导，
@@ -99,10 +107,15 @@ export type ComposeRoundGroupsOptions = {
 	liveEnabled?: boolean;
 };
 
-/** 折叠条的稳定 key：以轮首元素的 key 派生，跨重排稳定。 */
-export function roundGroupKey(segment: RoundSegment, specs: readonly ElementSpec[]): string {
-	const head = specs[segment.startIndex];
-	return `roundgroup-${head?.key ?? segment.roundIndex}`;
+/**
+ * 折叠条的稳定 key：以块首元素的 key 派生，跨重排稳定。
+ *
+ * 「块首」而不是「轮首」：chunk 由连续过程元素串界定，一个用户回合可以切成
+ * 多块，各自需要自己的 key（否则展开态会串到同一轮的其它块上）。
+ */
+export function roundGroupKey(span: ChunkSpan, specs: readonly ElementSpec[]): string {
+	const head = specs[span.from];
+	return `roundgroup-${head?.key ?? `chunk-${span.from}`}`;
 }
 
 /**
@@ -222,36 +235,28 @@ export function composeRoundGroups(
 	options: ComposeRoundGroupsOptions,
 ): readonly ComposableItem[] {
 	const specs = items.map((item) => item.spec);
-	const segments = splitRoundSegments(specs, { isSubagent: options.isSubagent });
-	// 先算出每一轮要折的区间（与 splitRoundSegments 一一对应）。
+	// 视觉折叠走 **chunk 分段**，不是轮分段。
+	//
+	// chunk = 一段连续的过程元素。正文（`markdown`）与用户气泡都在它外面，因此
+	// agent 在工具之间说一句话不会让整轮塌陷 —— 它只是把过程切成前后两块。旧实现
+	// 以「本轮最后一个正文」为界，那句过程说明就成了「最终回复」，于是窗口塌陷、
+	// 工具裸奔散开，下一个工具到达又重新开窗：读者看到的是反复收纳又脱离。
+	const spans = splitChunkSpans(specs);
 	const plans: Array<{
-		segment: RoundSegment;
+		span: ChunkSpan;
 		foldFrom: number;
 		foldTo: number;
 		mode: RoundFoldMode;
 	}> = [];
-	for (const segment of segments) {
-		const headKey = specs[segment.startIndex]?.key;
+	for (const span of spans) {
+		const headKey = specs[span.from]?.key;
 		const expanded = headKey ? options.expandedRoundKeys?.has(headKey) : false;
-		// 已完成优先：有最终回复的轮走 done 路径，它折的是「过程」。
-		const done = planRoundFold(specs, segment, {
-			enabled: options.enabled,
-			expanded,
-			isLiveSpec: options.isLiveSpec,
-		});
-		if (done) {
-			plans.push({ segment, ...done, mode: "done" });
-			continue;
-		}
-		// 没有最终回复的轮不是「不折」，而是折法不同：关进限高窗口。
-		// 这一步是长轮不再把整屏推走的关键 —— 之前它对活跃轮直接放弃。
-		const live = planLiveRoundFold(specs, segment, {
+		const fold = planChunkFold(specs, span, {
 			enabled: options.liveEnabled ?? options.enabled,
 			expanded,
 			isLiveSpec: options.isLiveSpec,
-			minElements: LIVE_FOLD_MIN_ELEMENTS,
 		});
-		if (live) plans.push({ segment, ...live, mode: "live" });
+		if (fold) plans.push({ span, ...fold });
 	}
 	if (plans.length === 0) return items;
 
@@ -268,14 +273,14 @@ export function composeRoundGroups(
 			cursor += 1;
 			continue;
 		}
-		// 折叠 [foldFrom, foldTo)：done 折「过程」（轮首与最终回复留在外面）；
-		// live 折「全部过程元素」，因为那一轮还没有最终回复可留。
+		// 折叠 [foldFrom, foldTo)：整段过程元素一起进块。正文与用户气泡都在
+		// 区间之外，所以块不会吞掉任何读者的正文。
 		const folded = items.slice(plan.foldFrom, plan.foldTo);
-		const head = specs[plan.segment.startIndex];
+		const head = specs[plan.span.from];
 		// 时长与 token：都先问后端索引（唯一可靠来源），查不到才退回按元素时间猜。
 		const durationMs =
 			(head ? options.readDuration?.(head) : undefined) ??
-			(options.readTime ? spanOf(folded, specs, plan.segment, options.readTime) : undefined);
+			(options.readTime ? spanOf(folded, specs, options.readTime) : undefined);
 		const tokens = head ? options.readTokens?.(head) : undefined;
 		const headerHeight = roundGroupHeaderHeight();
 		const diffStats = sumRoundDiffStats(folded);
@@ -283,22 +288,22 @@ export function composeRoundGroups(
 			title: options.buildTitle({
 				durationMs,
 				tokens,
-				segment: plan.segment,
+				headSpec: head,
 				mode: plan.mode,
 				liveSpecs: plan.mode === "live" ? folded.map((entry) => entry.spec) : [],
 			}),
 			childCount: folded.length,
 			...(diffStats ? { diffStats } : {}),
-			/** 进行中的轮：渲染层据此切换到限高窗口形态（高度上界 + 不显示「提升为完整行」以外的收尾动作）。 */
+			/** 进行中的块：渲染层据此切换到限高窗口形态（高度上界 + 不显示「提升为完整行」以外的收尾动作）。 */
 			mode: plan.mode,
 		};
 		out.push({
 			spec: {
 				kind: "round-group",
-				key: roundGroupKey(plan.segment, specs),
+				key: roundGroupKey(plan.span, specs),
 				// `unitId` 让 LOD morph 把「折叠条」和「展开后的内容」认作同一处 ——
 				// 但两者元素数不同，是 1:N，因此不设（见 CONTRACT §4.7 的 1:N 说明）。
-				// 轮首的 key 作为身份凭据挂在 data 上，供展开态按键托管。
+				// 块首的 key 作为身份凭据挂在 data 上，供展开态按键托管。
 				data: {
 					...data,
 					roundKey: head?.key ?? "",
@@ -311,16 +316,12 @@ export function composeRoundGroups(
 				...(items[plan.foldFrom]?.spec.unitStart ? { unitStart: true } : {}),
 				// 折叠块本身不再进任何折叠组（它已经是折叠结果）。
 				//
-				// `open` 决定收起 / 盒内预览两态。第三种态（提升为完整行）不产生
-				// 这个元素 —— 那一轮的 `planRoundFold` 已经被 expandedRoundKeys 拒掉，
-				// 内容回到顶层正常行。
+				// `open` 决定收起 / 盒内预览两态。默认**恒为收起**，只在读者点开时
+				// 变 true —— 于是收起态高度是常量，块在 live↔done 之间结算时几何
+				// 不变，虚拟列表不会因为一次形态切换而重排。
+				// 第三种态（提升为完整行）不产生这个元素，内容回到顶层正常行。
 				opts: {
-					// live 轮默认展开（限高滚动框），读者显式收起才进关闭态；
-					// done 轮维持原有两态 —— 默认收起，点开预览。
-					open:
-						plan.mode === "live"
-							? options.closedRoundKeys?.has(head?.key ?? "") !== true
-							: options.previewRoundKeys?.has(head?.key ?? "") === true,
+					open: options.previewRoundKeys?.has(head?.key ?? "") === true,
 				},
 			},
 			measured: {
@@ -339,35 +340,27 @@ export function composeRoundGroups(
 }
 
 /**
- * 一轮的时长：轮首 → 最终回复。
+ * 一个 chunk 的时长：块首 → 块内最后一个带时间戳的元素。
  *
- * ⚠️ 不能用「轮首 + 最终回复两项」直接相减：最终回复是 `markdown`，它的 data
- * 就是一个纯字符串（`block.text`），**不带时间戳**，于是两端永远取不齐、时长
- * 恒为 undefined（实测就是这样：折叠条只剩光秃秃的「已处理」）。
+ * ⚠️ 不能用「两个端点」直接相减：正文是 `markdown`，它的 data 就是一个纯字符串
+ * （`block.text`），**不带时间戳**。所以终点取**块内最后一个带时间戳的元素**
+ * （工具卡 / 系统卡都带 createdAt）。取不到就退化成无时长，绝不编数字。
  *
- * 正确做法是：起点取轮首气泡的时间，终点取**折叠区间里最后一个带时间戳的元素**
- * （工具卡 / 系统卡都带 createdAt，通常紧邻最终回复）。取不到就退化成无时长。
+ * 块内元素本身就全是过程元素（工具卡、推理块……），时间戳的覆盖比过去按「轮」
+ * 猜要好得多：过去要跨过轮首用户气泡和最终回复两端，那两个端点常常都取不到。
  */
 function spanOf(
 	folded: readonly ComposableItem[],
 	specs: readonly ElementSpec[],
-	segment: RoundSegment,
 	readTime: (spec: ElementSpec) => number | undefined,
 ): number | undefined {
-	const head = specs[segment.startIndex];
+	const head = folded[0]?.spec;
 	const start = head ? readTime(head) : undefined;
 	if (typeof start !== "number") return undefined;
 
-	// 从最终回复往前找，第一个有时间戳的元素就是这一轮的收尾时刻。
-	// 先看最终回复自己（某些形态确实带时间），再退进折叠区间。
-	const tailCandidates: ElementSpec[] = [];
-	const finalSpec = segment.finalReplyIndex >= 0 ? specs[segment.finalReplyIndex] : undefined;
-	if (finalSpec) tailCandidates.push(finalSpec);
-	for (let i = folded.length - 1; i >= 0; i--) tailCandidates.push(folded[i]!.spec);
-
 	let end: number | undefined;
-	for (const spec of tailCandidates) {
-		const at = readTime(spec);
+	for (let i = folded.length - 1; i >= 0; i--) {
+		const at = readTime(folded[i]!.spec);
 		if (typeof at === "number") {
 			end = at;
 			break;

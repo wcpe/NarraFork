@@ -50,11 +50,15 @@ function makeMsg(
 	} as unknown as NarratorMsg;
 }
 
-describe("整轮折叠保留来源元数据与搜索目标（Devin #1）", () => {
+describe("折叠保留来源元数据与搜索目标（Devin #1）", () => {
 	it("round-group 合并保留折叠内消息的 sourceMessageIds 与 [firstSeq, lastSeq]", () => {
+		// 折叠的单位是「连续过程元素串」，所以这里必须有一条真实的工具调用 ——
+		// 只有正文的话不会有 chunk（正文留在块外，这是 chunk 式呈现的前提）。
 		const messages: NarratorMsg[] = [
 			makeMsg("u1", "user", 10, [{ type: "text", text: "帮我检查一下" }]),
-			makeMsg("a1-progress", "assistant", 11, [{ type: "text", text: "先看一下日志进度" }]),
+			makeMsg("a1-progress", "assistant", 11, [
+				{ type: "tool_use", id: "tu-11", name: "Read", input: { file_path: "a.ts" } },
+			]),
 			makeMsg("a1-final", "assistant", 12, [{ type: "text", text: "最终结论：全部正常" }]),
 		];
 
@@ -103,16 +107,16 @@ describe("流式回复进行中不提前折叠（Devin #5）", () => {
 		);
 	};
 
-	it("工具完成后正在流式输出最终回复时，不折叠该轮；流式结束后才折叠", () => {
+	it("工具完成后正在流式输出最终回复时，过程照常收起；流式结束后仍然收起", () => {
 		const userMsg = makeMsg("u1", "user", 1, [{ type: "text", text: "分析一下" }]);
-		const progressMsg = makeMsg("a-mid", "assistant", 2, [
-			{ type: "text", text: "正在检查中间结果" },
+		const toolMsg = makeMsg("a-mid", "assistant", 2, [
+			{ type: "tool_use", id: "tu-mid", name: "Read", input: { file_path: "a.ts" } },
 		]);
 		const liveReply = makeMsg("__streaming__", "assistant", 3, [
 			{ type: "text", text: "正在流式输出的最终回答…" },
 		]);
 
-		const whileStreaming = buildPretextDocumentLayout([userMsg, progressMsg, liveReply], {
+		const whileStreaming = buildPretextDocumentLayout([userMsg, toolMsg, liveReply], {
 			contentWidth: 640,
 			lod: 4,
 			documentRevision: "rev-stream",
@@ -124,12 +128,17 @@ describe("流式回复进行中不提前折叠（Devin #5）", () => {
 				buildTitle: ({ durationMs, tokens }) => formatRoundFoldTitle("已处理", durationMs, tokens),
 			},
 		});
-		expect(whileStreaming.items.some((item) => item.spec.kind === "round-group")).toBe(false);
+		// chunk 式呈现下，正文在块外、过程在块里 —— 所以流式正文落地时过程**照常收起**，
+		// 读者看到的是「一块已处理 + 正在流的正文」，而不是整段过程裸铺在屏幕上。
+		// 这比旧契约（流式期间不折）更严格：过程任何时候都不占整屏。
+		const streamingGroup = whileStreaming.items.find((item) => item.spec.kind === "round-group");
+		expect(streamingGroup).toBeDefined();
+		expect((streamingGroup!.spec.data as { mode?: string }).mode).toBe("done");
 
 		const settledReply = makeMsg("a-final", "assistant", 3, [
 			{ type: "text", text: "流式已结束的最终回答。" },
 		]);
-		const afterSettled = buildPretextDocumentLayout([userMsg, progressMsg, settledReply], {
+		const afterSettled = buildPretextDocumentLayout([userMsg, toolMsg, settledReply], {
 			contentWidth: 640,
 			lod: 4,
 			documentRevision: "rev-done",

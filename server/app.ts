@@ -92,6 +92,7 @@ import { runtimeRoutes } from "./routes/runtime";
 import { scheduledTaskRoutes } from "./routes/scheduled-tasks";
 import { searchRoutes } from "./routes/search";
 import { sessionInterchangeRoutes } from "./routes/session-interchange";
+import { acpRoutes } from "./routes/acp";
 import { settingsRoutes } from "./routes/settings";
 import { shareRoutes } from "./routes/shares";
 import { skillRoutes } from "./routes/skills";
@@ -525,6 +526,8 @@ app.route("/api/narrators", narratorTimelineRoutes);
 app.route("/api/narrators", narratorRoundsRoutes);
 app.route("/api/terminals", terminalRoutes);
 app.route("/api/settings", settingsRoutes);
+// ACP 接入配置独立挂载：它是本机能力开关，不与通用设置混在一起。
+app.route("/api/settings/acp", acpRoutes);
 app.route("/api/tokendance", tokendanceRoutes);
 app.route("/api/settings/tls", tlsRoutes);
 app.route("/api/learning", learningRoutes);

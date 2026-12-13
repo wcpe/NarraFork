@@ -14,7 +14,9 @@ import {
 	getAcpTokenPath,
 	isAcpTokenAuthorized,
 	readAcpToken,
+	regenerateAcpToken,
 	resetAcpTokenCacheForTests,
+	revealAcpToken,
 } from "../acp-local-token";
 
 let dir: string;
@@ -132,5 +134,43 @@ describe("isAcpTokenAuthorized", () => {
 				expectedToken: undefined,
 			}),
 		).toBe(false);
+	});
+});
+describe("regenerateAcpToken", () => {
+	test("生成新令牌并落盘，旧值不再被接受", () => {
+		const oldToken = ensureAcpToken(tokenPath);
+		const newToken = regenerateAcpToken(tokenPath);
+		expect(newToken).not.toBe(oldToken);
+		expect(readFileSync(tokenPath, "utf8").trim()).toBe(newToken);
+
+		// 旧令牌必须立刻失效：鉴权比对的是当前令牌，不是历史值。
+		expect(
+			isAcpTokenAuthorized({
+				peerIp: "127.0.0.1",
+				authorization: `Bearer ${oldToken}`,
+				expectedToken: revealAcpToken(),
+			}),
+		).toBe(false);
+		expect(
+			isAcpTokenAuthorized({
+				peerIp: "127.0.0.1",
+				authorization: `Bearer ${newToken}`,
+				expectedToken: revealAcpToken(),
+			}),
+		).toBe(true);
+	});
+
+	test("没有既有文件时也能直接生成", () => {
+		expect(readAcpToken(tokenPath)).toBeUndefined();
+		const token = regenerateAcpToken(tokenPath);
+		expect(token.length).toBeGreaterThan(20);
+		expect(readAcpToken(tokenPath)).toBe(token);
+	});
+});
+
+describe("revealAcpToken", () => {
+	test("返回与文件一致的明文，供设置页展示", () => {
+		const token = ensureAcpToken(tokenPath);
+		expect(revealAcpToken()).toBe(token);
 	});
 });

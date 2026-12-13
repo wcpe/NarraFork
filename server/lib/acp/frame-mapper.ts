@@ -29,6 +29,14 @@ export interface NarratorFrame {
 	status?: string;
 	durationMs?: number;
 	message?: unknown;
+	/** `block_delta`：块标识（充作 ACP 的 messageId）。 */
+	blockId?: string;
+	/** `block_delta`：输出正文还是推理过程。 */
+	kind?: "output" | "reasoning";
+	/** `block_delta`：本段增量文本。 */
+	text?: string;
+	/** `permission_request`：待决定的权限请求。 */
+	request?: unknown;
 	[k: string]: unknown;
 }
 
@@ -72,6 +80,10 @@ export function toolKindOf(toolName: string): ToolKind {
  */
 export function frameToUpdates(frame: NarratorFrame): SessionUpdate[] {
 	switch (frame.type) {
+		// 新版广播协议：文本/推理以 `block_delta` 推送，是实际在用的流式通道。
+		case "block_delta":
+			return blockDeltaToUpdates(frame);
+		// 旧协议保留：仍在部分路径（如子代理）发出。
 		case "stream_event":
 			return streamEventToUpdates(frame.event);
 		case "tool_started":
@@ -122,8 +134,27 @@ export function frameToUpdates(frame: NarratorFrame): SessionUpdate[] {
 	}
 }
 
-function streamEventToUpdates(event: unknown): SessionUpdate[] {
-	if (!event || typeof event !== "object") return [];
+/**
+ * `block_delta` → ACP 内容增量。
+ *
+ * `kind` 决定它是回答正文还是思考过程。`blockId` 充当 ACP 的 messageId：
+ * 同一块的多个增量共享它，ACP 客户端据此把碎片拼回一条消息。
+ */
+function blockDeltaToUpdates(frame: NarratorFrame): SessionUpdate[] {
+	const text = typeof frame.text === "string" ? frame.text : "";
+	if (!text) return [];
+	const messageId = typeof frame.blockId === "string" ? frame.blockId : undefined;
+	const update = frame.kind === "reasoning" ? "agent_thought_chunk" : "agent_message_chunk";
+	return [
+		{
+			sessionUpdate: update,
+			content: { type: "text", text },
+			...(messageId ? { messageId } : {}),
+		} as SessionUpdate,
+	];
+}
+
+function streamEventToUpdates(event: unknown): SessionUpdate[] {	if (!event || typeof event !== "object") return [];
 	const payload = event as { type?: string; delta?: Record<string, unknown> };
 	if (payload.type !== "content_block_delta" || !payload.delta) return [];
 	const delta = payload.delta;

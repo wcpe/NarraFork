@@ -53,6 +53,7 @@ import {
 	type KnowledgeEntryScope,
 	type KnowledgePanelParams,
 	nextHighlightRequestId,
+	pullPanelId,
 	type SubagentPanelParams,
 	type TeamItemPanelParams,
 } from "../panels/panel-kind";
@@ -191,6 +192,13 @@ export interface NarratorDockContextValue {
 	 * nowhere to put the session. Absence means "disable the control".
 	 */
 	openSubagentPanel?: (subagentNarratorId: string, messageId?: string) => void;
+	/**
+	 * 打开一个 PR 的详情面板（多实例）。
+	 *
+	 * 与 `openSubagentPanel` 同样可选：脱离 dock 的画布面板没有自己的次级区域，
+	 * 此时点 PR 链接应当退回成普通外链。
+	 */
+	openPullPanel?: (pullNumber: number) => void;
 	/**
 	 * Open (or focus) a read-only file viewer for an absolute path. Multi-instance:
 	 * one panel per path, keyed by a hash of the path (see `fileDockPanelId`).
@@ -479,10 +487,65 @@ export function NarratorDockProvider({
 		[narratorId],
 	);
 
-	// Same placement rule as the other secondary panels, but multi-instance: the
-	// panel id is derived from the path, so re-opening the same file focuses the
-	// existing viewer instead of stacking duplicates.
-	const openFilePanel = useCallback(
+	/**
+	 * 打开一个 PR 的详情面板（多实例：一个 PR 一个面板）。
+	 *
+	 * 放置规则与其它次级面板一致：已有次级分组就并入其中，否则切到 chat 右侧；重复打开
+	 * 同一个 PR 只会聚焦已存在的那个。
+	 */
+	const openPullPanel = useCallback(
+		(pullNumber: number) => {
+			const api = apiRef.current;
+			if (!api || !Number.isSafeInteger(pullNumber) || pullNumber <= 0) return;
+			const id = pullPanelId(narratorId, pullNumber);
+			const existing = api.getPanel(id);
+			if (existing) {
+				existing.api.setActive();
+				return;
+			}
+			const existingSecondary = api.panels.find((panel) => {
+				const params = panel.params as NarratorDockPanelParams | undefined;
+				return params?.panelType !== "chat" && !WIDE_TOOL_PANEL_TYPES.has(params?.panelType ?? "");
+			});
+			const chatPanel = api.getPanel(dockPanelId("chat"));
+			const params: NarratorDockPanelParams = {
+				panelType: "pull",
+				narratorId,
+				pullNumber,
+			};
+			const placement = resolveToolPlacement({
+				hasSecondaryGroup: !!existingSecondary?.group,
+				hasChatPanel: !!chatPanel,
+				surfaceWidth: api.width,
+			});
+
+			if (placement.mode === "within-secondary" && existingSecondary?.group) {
+				api.addPanel<NarratorDockPanelParams>({
+					id,
+					component: NARRATOR_DOCK_COMPONENT.pull,
+					params,
+					position: { referenceGroup: existingSecondary.group },
+				});
+				return;
+			}
+			if (placement.mode === "split-right" && chatPanel) {
+				api.addPanel<NarratorDockPanelParams>({
+					id,
+					component: NARRATOR_DOCK_COMPONENT.pull,
+					params,
+					initialWidth: placement.initialWidth,
+					position: { referencePanel: chatPanel.id, direction: "right" },
+				});
+				return;
+			}
+			api.addPanel<NarratorDockPanelParams>({
+				id,
+				component: NARRATOR_DOCK_COMPONENT.pull,
+				params,
+			});
+		},
+		[narratorId],
+	);	const openFilePanel = useCallback(
 		(filePath: string, fileName?: string, options: FileOpenOptions = {}) => {
 			const api = apiRef.current;
 			if (!api || !filePath) return;
@@ -847,6 +910,7 @@ export function NarratorDockProvider({
 			refreshOpenToolTypes,
 			openToolPanel,
 			openSubagentPanel,
+			openPullPanel,
 			openFilePanel,
 			openKnowledgePanel,
 			openTeamItemPanel,
